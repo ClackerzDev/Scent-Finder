@@ -3,8 +3,12 @@ import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ScentMatch | Fragrance Discovery Engine",
-  description: "Filter fragrances by occasion, intensity, and note families.",
+  title: {
+    default: "Scent Match | Fragrance Discovery Engine",
+    template: "%s | Scent Match",
+  },
+  description:
+    "Find perfumes that match your taste by notes, occasions, and performance — without blind-buying.",
 };
 
 export default function RootLayout({
@@ -22,7 +26,7 @@ export default function RootLayout({
               href="/"
               className="text-xl font-bold tracking-wider uppercase hover:text-amber-400 transition"
             >
-              ScentMatch
+              Scent Match
             </Link>
             <div className="space-x-6 text-sm text-zinc-400">
               <Link href="/#how-it-works" className="hover:text-white transition">
@@ -40,7 +44,7 @@ export default function RootLayout({
 
         {/* Shared Footer */}
         <footer className="px-8 py-10 text-center text-sm text-zinc-500 border-t border-zinc-800">
-          Built with Next.js & Tailwind CSS
+          Scent Match — fragrance discovery, without the blind buy.
         </footer>
       </body>
     </html>

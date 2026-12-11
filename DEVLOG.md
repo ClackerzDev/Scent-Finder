@@ -1,8 +1,8 @@
-# Scent-Finder — Development Log & AI Handoff
+# Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-11  
-**Status:** Planning complete. Handoff log added. Implementation not started.  
-**Repository:** `/home/skurgee/codeProjects/Scent-Finder`
+**Status:** Phase 0 complete. Baseline verified. Phase 1 (catalog DB) next.  
+**Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
 
@@ -24,7 +24,7 @@ Do not rewrite history in the change log. Append corrections as new entries.
 
 ## 1. Product goal
 
-Scent-Finder helps people discover perfumes that match their taste without blind-buying.
+Scent Match helps people discover perfumes that match their taste without blind-buying.
 
 Users describe what they want:
 
@@ -49,9 +49,10 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Language | TypeScript 5.9, strict mode |
 | Styling | Tailwind CSS 4.3.3 via `@tailwindcss/turbopack` |
 | Lint | ESLint 9 + `eslint-config-next` |
+| Validation | Zod 4 (`lib/env.ts`) |
 | Database | None yet |
 | Auth | None yet |
-| Tests | None yet |
+| Tests | Vitest 4 — config + first unit test |
 | Package manager | npm (`package-lock.json`) |
 
 ### Routes
@@ -60,7 +61,10 @@ The app ranks perfumes against those preferences, explains why each match was ch
 |---|---|
 | `/` | Landing page with hero and "how it works" |
 | `/finder` | Client-side search/filter over hardcoded data |
-| `/scent/[id]` | Dynamic detail page; 404s on unknown numeric ID |
+| `/scent/[id]` | Dynamic detail page; unknown ID renders `app/not-found.tsx` (see known issues for HTTP status) |
+| unmatched | Custom `app/not-found.tsx`; true 404 status |
+| errors | `app/error.tsx` boundary |
+| loading | `app/loading.tsx` skeleton shell |
 
 ### Data
 
@@ -72,23 +76,29 @@ The app ranks perfumes against those preferences, explains why each match was ch
 
 The two note arrays are **not mapped to each other**. This is the main data-model gap.
 
+`lib/config.ts` holds the currency decision: **PHP (Philippine pesos)**, stored as whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
+
 ### Known gaps
 
 - No database, ORM, migrations, or seed script
 - No auth, sessions, or accounts
-- No API routes or Server Actions
-- No tests
-- No `loading.tsx`, `error.tsx`, or custom `not-found.tsx`
-- No security headers or CSP
+- No API routes or Server Actions (the only test covers currency formatting)
+- No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder filters the whole catalog in the browser; does not scale
 - Numeric IDs in URLs are not stable/SEO-friendly
-- `package-lock.json` has uncommitted minor dependency bumps (`minimatch`, `cross-spawn`)
+- Under Cache Components/PPR, `/scent/[unknown]` responds HTTP 200 with `noindex` and renders the 404 UI after streaming
+- `app/error.tsx` only logs to the console; wire an error reporter in Phase 5
+- No `global-error.tsx` yet
 
-### Verified during planning
+### Verified during Phase 0 (2026-12-11)
 
 - `npm run lint` passes.
-- `npm run build` was **not** run because Plan mode avoids writing generated files.
-- No project source files were modified during planning.
+- `npm run typecheck` passes (`tsc --noEmit`).
+- `npm run test` passes (3 tests).
+- `npm run build` passes; `/`, `/_not-found`, `/finder` are static and `/scent/[id]` is partial prerender.
+- `npm audit` reports 0 vulnerabilities after `npm audit fix` (cross-spawn, minimatch).
+- Production `next start` sends `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and HSTS (production only); `X-Powered-By` is absent.
+- `/scent/1` renders the detail page. `/scent/999` returns 200 with `noindex` and the custom 404 UI streamed client-side. Unmatched routes return 404.
 
 ### Next.js 16 notes that matter
 
@@ -96,6 +106,7 @@ The two note arrays are **not mapped to each other**. This is the main data-mode
 - Middleware is now **`proxy.ts`**. Do not use it as the authorization boundary.
 - `cacheComponents: true` is enabled in `next.config.ts`.
   - Session/cookie reads must sit behind `<Suspense>`.
+  - `searchParams` reads must also sit behind `<Suspense>`; reading outside one raises `blocking-prerender-runtime`.
   - Session-derived data can use `use cache: private`.
   - Public catalog data can use `use cache`.
 - Read the bundled docs before coding: `node_modules/next/dist/docs/`.
@@ -114,6 +125,8 @@ The two note arrays are **not mapped to each other**. This is the main data-mode
 | Stack | Neon Postgres + Drizzle ORM + Better Auth | Serverless Postgres, typed migrations, mature auth |
 | Hosting assumption | Next.js app + Neon | Portable; can deploy on Vercel or similar |
 | AI/LLM recommendations | Deferred | Needs data and feedback first; rules are safer |
+| Brand | Scent Match | Owner decision; the repo folder stays `scent-finder` to avoid churn |
+| Currency | PHP, whole pesos | Initial market is the Philippines; `formatPrice` centralizes formatting |
 
 ---
 
@@ -327,7 +340,7 @@ Do not claim a perfume is allergen-free.
 
 | Phase | Status | Deliverable |
 |---|---|---|
-| 0. Baseline | Planned | Env validation, headers, error/loading pages, test setup, lockfile decision |
+| 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
 | 1. Catalog DB | Planned | Neon branch, schema, migrations, 25–50 curated scents, DAL, server-side finder |
 | 2. Anonymous recommender | Planned | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
@@ -376,23 +389,74 @@ Estimated effort: 2–3 weeks for a secure v1 for a solo developer.
 
 **Next:** Commit `DEVLOG.md`, then begin Sprint 1 when implementation starts.
 
+### 2026-12-11 — Phase 0 baseline
+
+**Goal:** Make the prototype a trustworthy base: verified build, env validation, route-level states, security headers, test setup, dependency audit, and brand/currency decisions.
+
+**Changed:**
+
+- `package.json` — package renamed to `scent-match`; added `typecheck` and `test` scripts.
+- `next.config.ts` — `poweredByHeader: false`; baseline security headers (HSTS production-only; CSP deferred).
+- `app/layout.tsx` — brand is "Scent Match"; title template and product description; footer copy.
+- `app/globals.css` — removed unused color tokens and never-defined Geist font variables.
+- `app/loading.tsx`, `app/error.tsx`, `app/not-found.tsx` — route-level loading, error, and 404 states.
+- `lib/env.ts` — Zod-validated server environment; variables stay optional until the phase that needs them.
+- `lib/config.ts`, `lib/config.test.ts` — PHP currency constant and `formatPrice`, with unit tests.
+- `vitest.config.mts` — Vitest config, `.mts` to avoid the CommonJS/ESM warning.
+- `.env.example`, `.gitignore` — documented variable names; only `.env.example` is allowed past the `.env*` ignore.
+- `README.md` — replaced create-next-app boilerplate with project-specific docs.
+- `package-lock.json` — `npm audit fix` updated `cross-spawn` and `minimatch`.
+
+**Decisions:**
+
+- Brand: **Scent Match** (owner). The repo folder and git history keep `scent-finder` to avoid churn.
+- Currency: **PHP**, whole pesos, formatting centralized in `formatPrice`.
+- CSP deferred to Phase 5 because a nonce requires `proxy.ts`, not static headers.
+- HSTS omits `preload` until the production domain is final.
+
+**Corrections to earlier entries:**
+
+- The "Handoff log added" entry says `DEVLOG.md` is untracked and should be committed; it was committed in `15a4bb7`.
+- Earlier snapshot text claimed `package-lock.json` had uncommitted bumps; the tree was clean. The audit findings were real and are now fixed.
+- Repository path corrected from the Linux path to this Windows path.
+
+**Verification:**
+
+- `npm run lint` — pass
+- `npm run typecheck` — pass
+- `npm run test` — 3/3 pass
+- `npm run build` — pass (Next 16.4.6, Turbopack)
+- `npm audit` — 0 vulnerabilities
+- `next start` header check — baseline headers present; `X-Powered-By` absent
+- `/scent/1` renders; unmatched routes return 404; unknown scent streams the 404 UI with 200 + `noindex`
+
+**Known issues / follow-ups:**
+
+- A true 404 status for unknown `/scent/[id]` is lost to streaming under Cache Components; decide in Phase 1 whether to accept `noindex` or restructure the route.
+- CSP, rate limiting, and error reporting remain Phase 5 work.
+- Add `global-error.tsx` together with monitoring.
+
+**Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
+
 ---
 
-## 11. Immediate next tasks (Sprint 1)
+## 11. Immediate next tasks (Phase 1)
+
+Done in Phase 0: Zod env validation, baseline security headers, loading/error/not-found pages, Vitest setup, dependency audit, brand/currency decisions.
 
 1. Provision Neon Postgres; create `dev` and `production` branches.
 2. Put the pooled `DATABASE_URL` in `.env.local`.
-3. Install: `drizzle-orm`, `drizzle-kit`, `postgres`, `zod`, `server-only`, `tsx`, `vitest`.
-4. Add `lib/env.ts` and `drizzle.config.ts`.
-5. Write `lib/db/schema.ts`.
+3. Install: `drizzle-orm`, `drizzle-kit`, `postgres`, `tsx`.
+4. Add `drizzle.config.ts` and make `DATABASE_URL` required in `lib/env.ts`.
+5. Write `lib/db/schema.ts` (notes → families, layers, strength, whole-peso price, audience, season, performance, slug).
 6. Generate and run the first migration.
 7. Create `data/seed/fragrances.json` from the current five scents, then expand to 25–50 with explicit note-to-family mappings.
 8. Write an idempotent `scripts/seed.ts`.
-9. Build `lib/dal/fragrances.ts` and move `/finder` to DB-backed server rendering.
-10. Add security headers and custom `not-found`/`error` pages.
+9. Build `lib/dal/fragrances.ts` and move `/finder` to DB-backed server rendering (read `searchParams` inside `<Suspense>`).
+10. Replace numeric IDs with slugs and keep redirects from numeric URLs.
 11. Write the first scoring-function unit tests.
 
-Definition of done for Sprint 1:
+Definition of done for Phase 1:
 
 - Catalog data comes from Postgres.
 - Search and filters work server-side.
@@ -414,7 +478,7 @@ TURNSTILE_SECRET_KEY        # optional, later
 NEXT_PUBLIC_TURNSTILE_SITE_KEY
 ```
 
-Never commit values. `.env*` is already git-ignored.
+Never commit values. `.env*` is git-ignored; only `.env.example` (names, no secrets) is tracked.
 
 ---
 
@@ -423,12 +487,12 @@ Never commit values. `.env*` is already git-ignored.
 ```bash
 npm run dev
 npm run lint
+npm run typecheck
+npm run test
 npm run build
 npm start
 
-# once added:
-npm run typecheck
-npm run test
+# once added (Phase 1):
 npm run db:generate
 npm run db:migrate
 npm run db:seed
@@ -440,11 +504,11 @@ Before any implementation, read `AGENTS.md` and the relevant files under `node_m
 
 ## 14. Open questions
 
-- Currency for budgets (USD, PHP, EUR)?
 - Should audience (masculine/feminine/unisex) be a hard filter or a soft preference?
 - Which email provider for Better Auth verification?
 - Which Neon region should production use?
 - Do we want a separate staging branch per pull request?
+- Should unknown `/scent/[id]` return a true 404 status, or is a `noindex` 200 acceptable?
 
 ---
 
