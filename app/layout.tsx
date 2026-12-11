@@ -31,7 +31,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={archivo.variable}>
+    <html lang="en" className={archivo.variable} data-scroll-behavior="smooth">
       <body
         className={`${archivo.className} flex min-h-screen flex-col bg-ink text-bone`}
       >

@@ -1,13 +1,24 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { FRAGRANCES } from "@/data/fragrance";
 
-// In Next.js 15+, params is a Promise that you await
-export default async function ScentDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+type Params = Promise<{ id: string }>;
+
+// Keep the shell synchronous so navigating here is instant. `params` is URL
+// data under Cache Components, so the component that awaits it must sit inside
+// a <Suspense> boundary.
+export default function ScentDetailPage({ params }: { params: Params }) {
+  return (
+    <main className="p-8 max-w-3xl mx-auto">
+      <Suspense fallback={<DetailFallback />}>
+        <ScentDetail params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function ScentDetail({ params }: { params: Params }) {
   // 1. Read the dynamic [id] segment from the URL (e.g., "1" from /scent/1)
   const { id } = await params;
 
@@ -20,7 +31,7 @@ export default async function ScentDetailPage({
   }
 
   return (
-    <main className="p-8 max-w-3xl mx-auto">
+    <>
       <Link
         href="/finder"
         className="text-sm text-champagne hover:underline inline-block mb-6"
@@ -76,6 +87,34 @@ export default async function ScentDetailPage({
           </div>
         </div>
       </div>
-    </main>
+    </>
+  );
+}
+
+function DetailFallback() {
+  return (
+    <div aria-busy="true" aria-label="Loading fragrance">
+      <div className="mb-6 h-4 w-40 rounded bg-zinc-800" />
+      <div className="p-8 rounded-2xl bg-zinc-900 border border-zinc-800">
+        <div className="flex items-center justify-between mb-3">
+          <div className="h-4 w-24 rounded bg-zinc-800" />
+          <div className="h-5 w-16 rounded-full bg-zinc-800" />
+        </div>
+        <div className="mb-6 h-9 w-2/3 rounded bg-zinc-800" />
+        <div className="mb-3 h-3 w-28 rounded bg-zinc-800" />
+        <div className="mb-6 flex gap-2">
+          <div className="h-6 w-16 rounded-md bg-zinc-800" />
+          <div className="h-6 w-20 rounded-md bg-zinc-800" />
+          <div className="h-6 w-14 rounded-md bg-zinc-800" />
+        </div>
+        <div className="mb-3 h-3 w-32 rounded bg-zinc-800" />
+        <div className="flex flex-wrap gap-2">
+          <div className="h-8 w-20 rounded-full bg-zinc-800" />
+          <div className="h-8 w-24 rounded-full bg-zinc-800" />
+          <div className="h-8 w-16 rounded-full bg-zinc-800" />
+          <div className="h-8 w-28 rounded-full bg-zinc-800" />
+        </div>
+      </div>
+    </div>
   );
 }

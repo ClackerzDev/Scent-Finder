@@ -477,6 +477,35 @@ Estimated effort: 2–3 weeks for a secure v1 for a solo developer.
 
 **Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
 
+### 2026-12-11 — Dev server recovery and instant detail navigation
+
+**Goal:** Stop the runaway compile loop that made the dev site unusable, and remove the instant-navigation error on `/scent/[id]`.
+
+**Changed:**
+
+- Dev process tree and `.next` dev cache cleared; dev server restarted on port 3000.
+- `app/scent/[id]/page.tsx` — page shell is now synchronous; the component that awaits `params` sits inside `<Suspense>` with a skeleton fallback, so client navigations do not block or log `instant-shell-url-data`.
+- `app/layout.tsx` — added `data-scroll-behavior="smooth"` to `<html>` so smooth scrolling survives route transitions.
+- `AGENTS.md` — regenerated `nextjs-agent-feedback` block written by `next dev`.
+
+**Decisions:**
+
+- Stream the detail page behind `<Suspense>` instead of opting out with `instant = false`.
+- Do not run `next build` against `.next` while a dev server is running; rewriting the build output can send the dev client into a reload/recompile loop.
+
+**Verification:**
+
+- Landing → finder → scent detail navigated by real clicks in the in-app browser: 0 console warnings/errors, tab generation stayed at 2.
+- Dev server returned to idle (~0% CPU, ~370 MB).
+- `npm run lint`, `npm run typecheck`, `npm run test` (3/3), `npm run build` — all pass.
+
+**Known issues / follow-ups:**
+
+- The pre-existing `/scent/999` streaming 404 (200 status) is unchanged and still deferred to Phase 1.
+- `app/finder/page.tsx` has uncommitted accent changes that were not part of this fix.
+
+**Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
+
 ---
 
 ## 11. Immediate next tasks (Phase 1)
