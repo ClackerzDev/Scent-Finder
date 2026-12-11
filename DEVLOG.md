@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-11  
-**Status:** Phase 0 complete. Landing redesign shipped. Phase 1 (catalog DB) next.  
+**Status:** Phase 0 complete. Landing and finder redesigns shipped. Phase 1 (catalog DB) next.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -503,6 +503,41 @@ Estimated effort: 2–3 weeks for a secure v1 for a solo developer.
 
 - The pre-existing `/scent/999` streaming 404 (200 status) is unchanged and still deferred to Phase 1.
 - `app/finder/page.tsx` has uncommitted accent changes that were not part of this fix.
+
+**Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
+
+### 2026-12-11 — Finder redesign
+
+**Goal:** Rebuild `/finder` around the supplied job-board reference — top filter bar, left promo and filter rail, counted results header with sort, and a card grid — while keeping the landing page's ink/bone/champagne palette.
+
+**Changed:**
+
+- `app/finder/page.tsx` — full rewrite of the layout. Added an editorial page header, a rounded search/occasion/reset bar, a "The method" promo card, a filter rail with grouped occasion/include/avoid controls, a Matches count with a sort select, and a 1/2/3-column card grid with family pills, monograms, and details pills.
+- Added a real `sortMode` state: best match (catalog order), name A–Z, and brand A–Z.
+- Mobile: filters collapse into a `<details>` panel; the rail is hidden below `lg`. The promo card is desktop-only.
+- Replaced the old emerald/rose filter states with champagne (include) and bone (avoid) so there is one accent.
+- Card rails are not sticky: the rail can be taller than a short viewport, and pinning it would hide the last filters.
+
+**Decisions:**
+
+- No prices on cards: the catalog has no price field yet, and inventing one would mislead. The card footer shows occasion and note count instead.
+- Kept the filter semantics: "Must include" requires every selected family, "Avoid" is disqualifying.
+- Hairline borders and dark cards carry the reference's structure without pastel fills, which would not match the landing page.
+
+**Verification:**
+
+- Search `oud` → 1 result (Oud Wood); occasion Office → 1 result (L'Homme); include Floral → 1; add Avoid Fresh → still 1; add Avoid Woody/Musky → 0 with the empty state; Reset → 5.
+- Sort by name → Blue Talisman, L'Homme, Oud Wood, Side Effect, Y Eau de Parfum.
+- Search → card → detail navigated correctly with 0 console errors.
+- Desktop inspected at 1296 px (rail + 3 columns); the stacked header/collapsed-filter layout was inspected at 1000 px. No horizontal overflow.
+- Lighthouse (desktop, production build): **100 accessibility, 100 best practices, 100 SEO**, no failures.
+- `npm run lint`, `npm run typecheck`, `npm run test` (3/3) — pass.
+
+**Known issues / follow-ups:**
+
+- Phone widths (375 px) were not visually captured; the base layout stacks to one column, but run a device pass before launch.
+- The fifth card leaves one empty cell in the third column until the Phase 1 catalog grows.
+- The old rounded detail-page card is untouched; it still fits the palette but not the new card language.
 
 **Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
 
