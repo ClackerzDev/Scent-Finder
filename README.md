@@ -15,6 +15,7 @@ project's working memory and handoff document.
 - React 19, TypeScript (strict)
 - Tailwind CSS 4
 - Zod for environment/input validation
+- Archivo variable font (self-hosted, SIL OFL)
 - Vitest for unit tests
 
 ## Scripts

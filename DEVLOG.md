@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-11  
-**Status:** Phase 0 complete. Baseline verified. Phase 1 (catalog DB) next.  
+**Status:** Phase 0 complete. Landing redesign shipped. Phase 1 (catalog DB) next.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -48,6 +48,7 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | React | 19.3.0 |
 | Language | TypeScript 5.9, strict mode |
 | Styling | Tailwind CSS 4.3.3 via `@tailwindcss/turbopack` |
+| Typography | Archivo variable (self-hosted via `next/font/local`, SIL OFL) |
 | Lint | ESLint 9 + `eslint-config-next` |
 | Validation | Zod 4 (`lib/env.ts`) |
 | Database | None yet |
@@ -59,7 +60,7 @@ The app ranks perfumes against those preferences, explains why each match was ch
 
 | Route | State |
 |---|---|
-| `/` | Landing page with hero and "how it works" |
+| `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Client-side search/filter over hardcoded data |
 | `/scent/[id]` | Dynamic detail page; unknown ID renders `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
@@ -89,6 +90,9 @@ The two note arrays are **not mapped to each other**. This is the main data-mode
 - Under Cache Components/PPR, `/scent/[unknown]` responds HTTP 200 with `noindex` and renders the 404 UI after streaming
 - `app/error.tsx` only logs to the console; wire an error reporter in Phase 5
 - No `global-error.tsx` yet
+- Finder and detail pages still use the earlier rounded-card layout (recolored to champagne); an editorial pass is queued
+- Landing page was visually verified at desktop widths; the mobile layout still needs a device pass
+- The hero prism is an inline SVG placeholder for a future licensed render or photograph
 
 ### Verified during Phase 0 (2026-12-11)
 
@@ -435,6 +439,41 @@ Estimated effort: 2–3 weeks for a secure v1 for a solo developer.
 - A true 404 status for unknown `/scent/[id]` is lost to streaming under Cache Components; decide in Phase 1 whether to accept `noindex` or restructure the route.
 - CSP, rate limiting, and error reporting remain Phase 5 work.
 - Add `global-error.tsx` together with monitoring.
+
+**Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
+
+### 2026-12-11 — Landing page redesign
+
+**Goal:** Replace the generic hero with an editorial, premium landing page inspired by the supplied reference, and align the rest of the app to the new brand accent.
+
+**Changed:**
+
+- `app/page.tsx` — full rewrite: full-viewport hero with a faceted SVG prism, "Scent + Memory." headline, finder CTA, scroll cue, stacked vertical wordmark, note marquee, process section, and closing CTA.
+- `app/layout.tsx` — self-hosted Archivo variable font, editorial nav and footer, allergy disclaimer in the footer, dark `viewport` theme color.
+- `app/globals.css` — ink/bone/champagne theme tokens, SVG grain overlay, reveal / drift / marquee animations with reduced-motion fallbacks, selection styling.
+- `app/fonts/Archivo-Variable.ttf`, `app/fonts/OFL.txt` — self-hosted variable font and its SIL OFL license.
+- `app/finder/page.tsx`, `app/scent/[id]/page.tsx`, `app/error.tsx`, `app/not-found.tsx` — amber accents replaced with champagne for a single brand accent.
+- `README.md` — font note added to the stack list.
+
+**Decisions:**
+
+- Self-host Archivo instead of `next/font/google`, so builds and runtime do not depend on Google Fonts.
+- Keep `X-Frame-Options: DENY` (it correctly blocked the same-origin iframe preview used for device testing).
+- Remove the duplicate "Start" nav link; Lighthouse flagged it as non-descriptive, and "Finder" is now the underlined nav CTA.
+- Raised muted text tokens to meet WCAG AA at small sizes (nav, eyebrows, step copy, footer).
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run build` — pass.
+- Lighthouse (desktop, production build): **100 accessibility, 100 best practices, 100 SEO**, no failures.
+- Manual checks at 1000px viewport: landing, finder, scent detail, and 404 render with no unexpected console errors (the 404 route logs the expected network 404).
+- Font served from `/_next/static/media` with no external request.
+
+**Known issues / follow-ups:**
+
+- Mobile layout uses responsive classes but was not visually captured; run a device pass before launch.
+- Finder and detail pages keep the earlier rounded-card layout; an editorial pass is queued.
+- The prism is an inline SVG placeholder for a future licensed render or photograph.
 
 **Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
 

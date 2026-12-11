@@ -23,7 +23,7 @@ export default async function ScentDetailPage({
     <main className="p-8 max-w-3xl mx-auto">
       <Link
         href="/finder"
-        className="text-sm text-amber-400 hover:underline inline-block mb-6"
+        className="text-sm text-champagne hover:underline inline-block mb-6"
       >
         &larr; Back to Scent Finder
       </Link>
@@ -31,7 +31,7 @@ export default async function ScentDetailPage({
       <div className="p-8 rounded-2xl bg-zinc-900 border border-zinc-800">
         {/* Header Metadata */}
         <div className="flex items-center justify-between mb-3">
-          <span className="text-sm font-semibold uppercase tracking-widest text-amber-400">
+          <span className="text-sm font-semibold uppercase tracking-widest text-champagne">
             {scent.brand}
           </span>
           <span className="text-xs px-3 py-1 rounded-full bg-zinc-800 text-zinc-300">
@@ -51,7 +51,7 @@ export default async function ScentDetailPage({
             {scent.notes.map((family) => (
               <span
                 key={family}
-                className="text-xs font-medium px-3 py-1 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30"
+                className="text-xs font-medium px-3 py-1 rounded-md bg-champagne/10 text-champagne border border-champagne/30"
               >
                 {family}
               </span>

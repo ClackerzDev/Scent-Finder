@@ -73,7 +73,7 @@ export default function FinderPage() {
     <main className="p-8 max-w-5xl mx-auto">
       <Link
         href="/"
-        className="text-sm text-amber-400 hover:underline inline-block mb-6"
+        className="text-sm text-champagne hover:underline inline-block mb-6"
       >
         &larr; Back to Home
       </Link>
@@ -101,7 +101,7 @@ export default function FinderPage() {
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           placeholder="Search fragrance, brand, or note (e.g., Vanilla, Tom Ford, Pear)..."
-          className="w-full px-4 py-3 pr-16 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition"
+          className="w-full px-4 py-3 pr-16 rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-champagne transition"
         />
         {searchQuery && (
           <button
@@ -127,7 +127,7 @@ export default function FinderPage() {
                 onClick={() => setSelectedOccasion(occ)}
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
                   selectedOccasion === occ
-                    ? "bg-amber-500 text-zinc-950"
+                    ? "bg-champagne text-zinc-950"
                     : "bg-zinc-950 text-zinc-300 border border-zinc-800 hover:border-zinc-600"
                 }`}
               >
@@ -201,7 +201,7 @@ export default function FinderPage() {
             </p>
             <button
               onClick={resetFilters}
-              className="bg-amber-500 text-zinc-950 font-semibold px-4 py-2 rounded-lg text-sm"
+              className="bg-champagne text-zinc-950 font-semibold px-4 py-2 rounded-lg text-sm"
             >
               Broaden Filters
             </button>
@@ -212,18 +212,18 @@ export default function FinderPage() {
               <Link
                 key={scent.id}
                 href={`/scent/${scent.id}`}
-                className="p-5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-500/50 transition flex flex-col justify-between group"
+                className="p-5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-champagne/50 transition flex flex-col justify-between group"
               >
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs uppercase tracking-wider text-amber-400">
+                    <span className="text-xs uppercase tracking-wider text-champagne">
                       {scent.brand}
                     </span>
                     <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
                       {scent.occasion}
                     </span>
                   </div>
-                  <h3 className="text-lg font-bold mb-3 group-hover:text-amber-400 transition">
+                  <h3 className="text-lg font-bold mb-3 group-hover:text-champagne transition">
                     {scent.name} &rarr;
                   </h3>
                 </div>

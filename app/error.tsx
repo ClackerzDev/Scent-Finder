@@ -17,7 +17,7 @@ export default function Error({
 
   return (
     <main className="mx-auto max-w-2xl px-8 py-24 text-center">
-      <p className="mb-4 text-sm uppercase tracking-widest text-amber-400">
+      <p className="mb-4 text-sm uppercase tracking-widest text-champagne">
         Something went wrong
       </p>
       <h1 className="mb-4 text-3xl font-bold">
@@ -30,13 +30,13 @@ export default function Error({
         <button
           type="button"
           onClick={reset}
-          className="rounded-lg bg-amber-500 px-6 py-3 font-semibold text-zinc-950 transition hover:bg-amber-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+          className="rounded-lg bg-champagne px-6 py-3 font-semibold text-zinc-950 transition hover:bg-champagne/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne"
         >
           Try again
         </button>
         <Link
           href="/"
-          className="rounded-lg border border-zinc-700 px-6 py-3 transition hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+          className="rounded-lg border border-zinc-700 px-6 py-3 transition hover:bg-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne"
         >
           Back to home
         </Link>

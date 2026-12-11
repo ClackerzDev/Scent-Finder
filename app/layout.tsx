@@ -1,14 +1,28 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import localFont from "next/font/local";
 import Link from "next/link";
 import "./globals.css";
 
+const archivo = localFont({
+  src: "./fonts/Archivo-Variable.ttf",
+  display: "swap",
+  variable: "--font-archivo",
+  weight: "100 900",
+  style: "normal",
+});
+
 export const metadata: Metadata = {
   title: {
-    default: "Scent Match | Fragrance Discovery Engine",
+    default: "Scent Match — Find your signature scent",
     template: "%s | Scent Match",
   },
   description:
-    "Find perfumes that match your taste by notes, occasions, and performance — without blind-buying.",
+    "Tell us the notes you love and the ones you avoid. Scent Match ranks fragrances against your taste, occasion, and budget — and explains every match.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#08080a",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({
@@ -17,34 +31,76 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
+    <html lang="en" className={archivo.variable}>
+      <body
+        className={`${archivo.className} flex min-h-screen flex-col bg-ink text-bone`}
+      >
         {/* Shared Navigation Bar */}
-        <nav className="w-full border-b border-zinc-800">
-          <div className="flex items-center justify-between px-8 py-6 max-w-6xl mx-auto">
+        <nav className="relative z-50 border-b border-white/[0.06]">
+          <div className="mx-auto flex h-20 w-full max-w-[1440px] items-center justify-between px-6 md:px-10">
             <Link
               href="/"
-              className="text-xl font-bold tracking-wider uppercase hover:text-amber-400 transition"
+              className="text-[11px] font-semibold uppercase tracking-[0.28em] text-bone/90 transition hover:text-bone md:text-[12px] md:tracking-[0.34em]"
             >
-              Scent Match
+              Scent Match<span className="text-champagne">.</span>
             </Link>
-            <div className="space-x-6 text-sm text-zinc-400">
-              <Link href="/#how-it-works" className="hover:text-white transition">
-                How It Works
+            <div className="flex items-center gap-6 md:gap-9">
+              <Link
+                href="/#how-it-works"
+                className="text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone md:text-[10px] md:tracking-[0.24em]"
+              >
+                How it works
               </Link>
-              <Link href="/finder" className="hover:text-white transition">
-                Scent Finder
+              <Link
+                href="/finder"
+                className="border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.24em] text-bone transition hover:border-champagne"
+              >
+                Finder
               </Link>
             </div>
           </div>
         </nav>
 
-        {/* Active Page Content (app/page.tsx or app/finder/page.tsx) */}
+        {/* Active Page Content */}
         <div className="flex-1">{children}</div>
 
         {/* Shared Footer */}
-        <footer className="px-8 py-10 text-center text-sm text-zinc-500 border-t border-zinc-800">
-          Scent Match — fragrance discovery, without the blind buy.
+        <footer className="border-t border-white/[0.06] px-6 py-12 md:px-10">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-8 md:flex-row md:items-start md:justify-between">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-bone/80">
+                Scent Match<span className="text-champagne">.</span>
+              </p>
+              <p className="mt-3 max-w-xs text-xs leading-relaxed text-bone/55">
+                Fragrance discovery, without the blind buy.
+              </p>
+            </div>
+            <div className="flex gap-8 text-[10px] uppercase tracking-[0.24em] text-bone/55">
+              <Link href="/" className="transition hover:text-bone">
+                Home
+              </Link>
+              <Link
+                href="/#how-it-works"
+                className="transition hover:text-bone"
+              >
+                How it works
+              </Link>
+              <Link href="/finder" className="transition hover:text-bone">
+                Finder
+              </Link>
+            </div>
+          </div>
+
+          <div className="mx-auto mt-10 w-full max-w-[1440px] border-t border-white/[0.06] pt-6">
+            <p className="max-w-4xl text-[10px] leading-relaxed text-bone/55">
+              Fragrance note data may be incomplete. Allergies can be triggered
+              by ingredients not listed here. Always check the manufacturer’s
+              ingredient list and patch-test before wearing.
+            </p>
+            <p className="mt-4 text-[9px] uppercase tracking-[0.24em] text-bone/50">
+              © 2026 Scent Match
+            </p>
+          </div>
         </footer>
       </body>
     </html>
