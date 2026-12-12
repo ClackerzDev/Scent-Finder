@@ -923,6 +923,25 @@ attributes, a tested pure scorer, a validated API, a usable quiz, and CI.
 
 **Next:** Phase 3 — Better Auth, accounts, and saved preferences.
 
+### 2026-12-12 — CI verification and Node 24 action bump
+
+**Goal:** Confirm the merged work passes on GitHub Actions and clear the Node 20
+deprecation warning.
+
+**Changed:**
+
+- `.github/workflows/ci.yml` — bumped `actions/checkout` and
+  `actions/setup-node` to `v7`, which run on Node 24.
+
+**Verification:**
+
+- Merge commit CI run `48979362159` — success in 54s.
+- Docs commit CI run `48979564718` — success in 42s.
+- Action bump CI run `48979696998` — success in 37s; no Node 20 deprecation
+  annotation.
+
+**Next:** Phase 3.
+
 ---
 
 ## 11. Immediate next tasks
