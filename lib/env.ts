@@ -9,6 +9,7 @@ import { z } from "zod";
  *   absent the app uses embedded PGlite for local development and tests, so the
  *   schema stays optional here and the driver chooses.
  * - `DIRECT_DATABASE_URL` is the non-pooled Neon URL used by migrations.
+ *   `DATABASE_URL_UNPOOLED` is accepted as the name Neon's CLI writes.
  * - Better Auth variables become required in Phase 3.
  * - Rate limiting / Turnstile variables become required in Phase 5.
  *
@@ -21,6 +22,7 @@ const serverEnvSchema = z.object({
     .default("development"),
   DATABASE_URL: z.url().optional(),
   DIRECT_DATABASE_URL: z.url().optional(),
+  DATABASE_URL_UNPOOLED: z.url().optional(),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_URL: z.url().optional(),
   RESEND_API_KEY: z.string().min(1).optional(),

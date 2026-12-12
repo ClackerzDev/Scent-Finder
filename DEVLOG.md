@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-12  
-**Status:** Phase 1 complete on embedded PGlite; Neon migration/seed pending credentials.  
+**Status:** Phase 1 complete; Neon `dev` branch seeded, `production` branch pending deploy.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -51,7 +51,7 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Typography | Archivo variable (self-hosted via `next/font/local`, SIL OFL) |
 | Lint | ESLint 9 + `eslint-config-next` |
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
-| Database | Drizzle ORM 0.45 + `postgres-js` (Neon) or embedded PGlite (local/tests) |
+| Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
 | Auth | None yet |
 | Tests | Vitest 4 — config, seed integrity, and PGlite migration/seed tests |
 | Package manager | npm (`package-lock.json`) |
@@ -97,7 +97,8 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 
 ### Known gaps
 
-- No Neon branch/credentials yet; production migrations and seed are pending.
+- Neon `production` is linked but intentionally unmigrated; seed it at deploy time.
+- Embedded PGlite remains the fallback when `DATABASE_URL` is absent (CI, fresh clones, tests).
 - No auth, sessions, or accounts
 - No API routes or Server Actions yet
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
@@ -131,6 +132,19 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 - Unknown slug renders the custom 404 UI with `noindex`; status remains 200
   because the shell streams before the lookup.
 - Lighthouse (desktop, `/finder`): 100 accessibility, 100 best practices, 100 SEO.
+
+### Verified against Neon (2026-12-12)
+
+- `npm run db:seed` against the `dev` branch: 25 fragrances, 77 notes, 21 brands.
+- Row counts after seed: 194 note links, 41 occasion links, 49 family links,
+  11 aliases.
+- Re-running `db:seed` left counts unchanged (idempotent).
+- `npm run db:migrate` exits 0 and is idempotent after aligning both runners on
+  Drizzle's default `drizzle.__drizzle_migrations` journal.
+- `npm run lint`, `typecheck`, `test` (15/15), and `build` pass with `.env.local`
+  loaded (build reports `Environments: .env.local`).
+- Browser QA against Neon: `/finder` shows 25 cards and prices; Oud Wood detail
+  renders notes, price, and canonical slug; no console warnings.
 
 ### Next.js 16 notes that matter
 
@@ -380,7 +394,7 @@ Do not claim a perfume is allergen-free.
 | Phase | Status | Deliverable |
 |---|---|---|
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
-| 1. Catalog DB | Complete locally (2026-12-12); Neon pending | Neon branch, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
+| 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
 | 2. Anonymous recommender | Planned | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
 | 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
@@ -651,28 +665,85 @@ finder's filter semantics or redesigning the UI.
 
 **Known issues / follow-ups:**
 
-- Neon is not connected yet: no `DATABASE_URL`/`DIRECT_DATABASE_URL` or branches.
-  Run `db:migrate` (direct URL) then `db:seed` once credentials exist.
+- Neon `production` is linked but intentionally unmigrated; run `db:migrate` and
+  `db:seed` against it at deploy time. The `dev` branch is seeded.
 - Unknown slugs still return HTTP 200 with a streamed 404 and `noindex`.
-- Prices and note pyramids need an owner review before launch.
+- Prices and note pyramids need an owner review before launch; add bottle size
+  (`sizeMl`) before quoting prices.
 - Client-side filtering is intentional at this size; revisit with pagination.
 
 **Next:** Phase 2 — anonymous quiz, scoring function and tests, `/api/recommendations`,
 explanations, and localStorage preferences.
 
+### 2026-12-12 — Neon `dev` branch connected
+
+**Goal:** Replace in-memory PGlite for local development with a real Neon Postgres
+`dev` branch, using the existing project and without printing credentials.
+
+**Changed:**
+
+- Installed Neon CLI `9.15.5` globally; authenticated with `neon login`.
+- `neon init -y --agent opencode --no-config --org-id org-curly-pine-05664639
+  --project-id young-mud-65196222` — linked `scent-match`, installed Neon skills
+  and the MCP server for OpenCode, and pulled env vars. Config-as-code was
+  skipped (`--no-config`).
+- `neon checkout dev --create` — created `br-restless-hall-bifnnml5` from
+  `production`, pinned `.neon`, and replaced `.env.local` with the dev branch's
+  credentials.
+- `.env.local` now holds `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED`
+  (direct), plus `NEON_BRANCH*`; values are never printed.
+- `.gitignore` — `.neon` ignored (local context, no secrets).
+- `drizzle.config.ts` — loads `.env.local` via `@next/env`; accepts
+  `DATABASE_URL_UNPOOLED`; removed the custom `public.__drizzle_migrations`
+  setting so drizzle-kit and `drizzle-orm` share the default
+  `drizzle.__drizzle_migrations` journal.
+- `lib/env.ts`, `scripts/db-seed.ts`, `.env.example`, `README.md` — accept and
+  document `DATABASE_URL_UNPOOLED`.
+
+**Decisions:**
+
+- Skip `neon.ts` and `@neon/config`/`@neon/env`: the app already uses plain
+  `postgres-js` + Drizzle, and `--no-config` also avoids the 7-day branch TTL.
+- Local work targets `dev`; `production` stays empty until deploy.
+- Keep Drizzle's default migration journal. A custom `public` table made
+  drizzle-kit re-apply migrations the seeder had already recorded.
+
+**Verification:**
+
+- `npm run db:seed` on Neon: 25 fragrances, 77 notes, 21 brands; 194 note links,
+  41 occasion links, 49 family links, 11 aliases. Re-run unchanged.
+- `npm run db:migrate` exits 0 and is idempotent.
+- `npm run lint`, `typecheck`, `test` (15/15), `build` pass with `.env.local`.
+- Browser QA against Neon: 25 cards with prices; Oud Wood detail; no console
+  warnings.
+- `neon branches list`: `production` default, `dev` current, both `ready`; no
+  expiration shown.
+
+**Known issues / follow-ups:**
+
+- `neon init` minted an account-wide MCP API key and added it to
+  `~/.config/opencode/opencode.jsonc`; review the scope or revoke key id
+  `3636759` if the MCP server is not used.
+- `.neon` is ignored, so a fresh clone must run `neon login` and
+  `neon checkout dev` to use the dev branch.
+- Production migration/seed and host env vars are still pending.
+
+**Next:** Phase 2 or production deploy.
+
 ---
 
 ## 11. Immediate next tasks
 
-Phase 1 is complete against PGlite. Remaining Phase 1 follow-through:
+Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
 
-1. Create Neon `dev` and `production` branches (Singapore region unless the owner
-   chooses otherwise).
-2. Put the pooled URL in `DATABASE_URL` and the direct URL in
-   `DIRECT_DATABASE_URL` in `.env.local`.
-3. Run `npm run db:migrate` then `npm run db:seed`; confirm 25 fragrances.
-4. Ask the owner to review the 25 scents, note pyramids, and indicative prices.
-5. Run `npm audit` and triage the four moderate dev-only advisories.
+1. Review the 25 scents, note pyramids, and indicative prices; decide whether to
+   add `sizeMl` to the schema and seed.
+2. Seed the `production` branch at deploy time (pooled URL in the host's env,
+   direct URL for `db:migrate`) and verify the live catalog.
+3. Run `npm audit` and triage the four moderate dev-only advisories.
+4. Decide whether to keep the Neon MCP server / account-wide key installed by
+   `neon init`, or revoke it if MCP is not used.
+5. Run the mobile pass (phone via the LAN URL or a Playwright 375 px test).
 
 Definition of done for Phase 1 (met locally):
 
@@ -698,7 +769,8 @@ Phase 2 next:
 
 ```text
 DATABASE_URL                # pooled Neon URL used by the app
-DIRECT_DATABASE_URL         # direct Neon URL used by migrations
+DATABASE_URL_UNPOOLED       # direct Neon URL written by the CLI; used by migrations
+DIRECT_DATABASE_URL         # alternative direct URL name
 BETTER_AUTH_SECRET
 BETTER_AUTH_URL
 RESEND_API_KEY              # or another email provider
@@ -736,7 +808,7 @@ Before any implementation, read `AGENTS.md` and the relevant files under `node_m
 
 - Should audience (masculine/feminine/unisex) be a hard filter or a soft preference?
 - Which email provider for Better Auth verification?
-- Which Neon region should production use? (Default proposal: Singapore.)
+- Which Neon region should production use? (Resolved: Singapore.)
 - Do we want a separate staging branch per pull request?
 - Should unknown `/scent/[id]` return a true 404 status, or is a `noindex` 200 acceptable?
 

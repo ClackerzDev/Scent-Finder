@@ -45,10 +45,29 @@ Copy `.env.example` to `.env.local`.
 - With `DATABASE_URL`, the app connects to that Postgres (Neon pooler) using
   `postgres-js`.
 - `DIRECT_DATABASE_URL` is the non-pooled Neon URL used by `db:migrate` and
-  `db:seed`; when absent they fall back to `DATABASE_URL`.
+  `db:seed`; when absent they fall back to `DATABASE_URL_UNPOOLED` (the name the
+  Neon CLI writes), then `DATABASE_URL`.
 
 Production requires `DATABASE_URL`. `lib/env.ts` validates values at startup and
 fails fast on invalid input.
+
+### Neon CLI setup
+
+The repo is linked to Neon project `young-mud-65196222`; `.neon` holds the local
+project/branch context and is git-ignored. Local development uses the `dev`
+branch, whose pooled and unpooled URLs the Neon CLI writes to `.env.local` as
+`DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+
+```bash
+neon login                  # once per machine
+neon checkout dev           # pin the dev branch
+neon env pull               # refresh .env.local after branch changes
+npm run db:migrate          # apply migrations to the dev branch
+npm run db:seed             # migrate + upsert the curated catalog
+```
+
+`db:migrate` and `db:seed` load `.env.local` through `@next/env`. The default
+`production` branch is intentionally left unmigrated until deploy time.
 
 ## Catalog data
 
