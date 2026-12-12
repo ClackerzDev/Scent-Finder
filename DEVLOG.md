@@ -944,6 +944,42 @@ deprecation warning.
 
 ---
 
+### 2026-12-12 — `/match` reset fix and desktop/mobile visual pass
+
+**Goal:** Close the remaining UX gap found in the browser pass: clearing saved
+quiz answers should remove the localStorage entry, not immediately recreate it
+with an empty preference payload.
+
+**Changed:**
+
+- `app/match/match-client.tsx` — `resetPreferences()` now suppresses the next
+  persistence effect and removes `scent-match.match-preferences.v1` entirely.
+  The regular restoration/persistence effects are unchanged.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (40/40), and
+  `npm run build` pass.
+- Playwright Chromium pass at 1440×900 and 390×844:
+  - no horizontal overflow at desktop or mobile;
+  - vanilla can be selected and restored after reload;
+  - clearing saved answers removes the localStorage key and the restore banner;
+  - desktop and mobile result views render with 12 matches where applicable;
+  - allergy filtering reports exclusions and no card claims allergen-free;
+  - the allergy disclaimer is present;
+  - a ₱1 budget produces a readable no-match explanation.
+- Screenshots were saved to `/tmp/opencode/scent-visual` for the implementation
+  audit; they are not part of the repository.
+
+**Remaining deployment work:**
+
+- Neon `production` still needs migration `0001` and a catalog seed before deploy.
+- The temporary personal branch `dev-skurgee-phase2` is no longer needed.
+
+**Next:** Phase 3 — Better Auth, accounts, and saved preferences.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:

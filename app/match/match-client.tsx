@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   type NoteFamily,
@@ -398,6 +398,7 @@ export function MatchClient({ options }: { options: RecommendationOptions }) {
   const [result, setResult] = useState<RecommendationResponse | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
+  const skipNextPersistence = useRef(false);
 
   // Restore saved preferences after mount, never during render: SSR has no
   // localStorage, and reading it during render would cause a hydration mismatch.
@@ -434,6 +435,10 @@ export function MatchClient({ options }: { options: RecommendationOptions }) {
 
   useEffect(() => {
     if (!hydrated) return;
+    if (skipNextPersistence.current) {
+      skipNextPersistence.current = false;
+      return;
+    }
     try {
       window.localStorage.setItem(
         STORAGE_KEY,
@@ -521,6 +526,7 @@ export function MatchClient({ options }: { options: RecommendationOptions }) {
   }
 
   function resetPreferences() {
+    skipNextPersistence.current = true;
     setPreferences(emptyPreferences());
     setRestored(false);
     setStep(0);
