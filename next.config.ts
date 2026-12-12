@@ -30,6 +30,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // PGlite ships WASM/worker assets and postgres-js opens sockets: keep both out
+  // of the Server Components bundle and load them as native Node packages.
+  serverExternalPackages: ["@electric-sql/pglite", "postgres"],
   experimental: {
     agentFeedback: true,
   },

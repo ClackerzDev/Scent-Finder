@@ -5,7 +5,10 @@ import { z } from "zod";
  * Server environment schema.
  *
  * Every variable is optional until the phase that needs it:
- * - `DATABASE_URL` becomes required in Phase 1 (catalog DB).
+ * - `DATABASE_URL` is required in production (Phase 1, catalog DB). When it is
+ *   absent the app uses embedded PGlite for local development and tests, so the
+ *   schema stays optional here and the driver chooses.
+ * - `DIRECT_DATABASE_URL` is the non-pooled Neon URL used by migrations.
  * - Better Auth variables become required in Phase 3.
  * - Rate limiting / Turnstile variables become required in Phase 5.
  *
@@ -17,6 +20,7 @@ const serverEnvSchema = z.object({
     .enum(["development", "test", "production"])
     .default("development"),
   DATABASE_URL: z.url().optional(),
+  DIRECT_DATABASE_URL: z.url().optional(),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_URL: z.url().optional(),
   RESEND_API_KEY: z.string().min(1).optional(),

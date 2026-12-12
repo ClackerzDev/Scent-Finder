@@ -4,35 +4,67 @@ Scent Match helps people discover perfumes that match their taste without
 blind-buying: notes they love or avoid, occasions, seasons, performance, and
 budget.
 
-This repository is currently a **prototype**. The landing page, client-side
-finder, and scent detail route work against hardcoded data. The database,
-recommendation engine, and accounts are planned in `DEVLOG.md`, which is the
-project's working memory and handoff document.
+The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
+finder and detail pages through a server-only data access layer. The
+recommendation quiz, accounts, and feedback features are planned in
+`DEVLOG.md`, which is the project's working memory and handoff document.
 
 ## Stack
 
 - Next.js 16 (App Router, Cache Components)
 - React 19, TypeScript (strict)
 - Tailwind CSS 4
-- Zod for environment/input validation
+- Neon Postgres (production) or embedded PGlite (local) via `postgres-js` +
+  Drizzle ORM
+- Zod for environment, seed, and input validation
 - Archivo variable font (self-hosted, SIL OFL)
-- Vitest for unit tests
+- Vitest for unit and database tests
 
 ## Scripts
 
 ```bash
-npm run dev        # start the dev server
-npm run build      # production build
-npm start          # serve the production build
-npm run lint       # ESLint
-npm run typecheck  # tsc --noEmit
-npm run test       # Vitest
+npm run dev         # start the dev server
+npm run build       # production build
+npm start           # serve the production build
+npm run lint        # ESLint
+npm run typecheck   # tsc --noEmit
+npm run test        # Vitest
+npm run db:generate # generate a Drizzle migration from lib/db/schema.ts
+npm run db:migrate  # apply migrations to DIRECT_DATABASE_URL (or DATABASE_URL)
+npm run db:seed     # migrate + seed the same database
+npm run db:studio   # open Drizzle Studio against the configured database
 ```
 
 ## Environment
 
-Copy `.env.example` to `.env.local`. No variables are required until Phase 1;
-`lib/env.ts` validates them at startup and fails fast on invalid values.
+Copy `.env.example` to `.env.local`.
+
+- With no `DATABASE_URL`, the app runs an **in-memory PGlite** database, applies
+  the same migrations, and seeds the catalog on first use. No setup is needed
+  for local development or tests.
+- With `DATABASE_URL`, the app connects to that Postgres (Neon pooler) using
+  `postgres-js`.
+- `DIRECT_DATABASE_URL` is the non-pooled Neon URL used by `db:migrate` and
+  `db:seed`; when absent they fall back to `DATABASE_URL`.
+
+Production requires `DATABASE_URL`. `lib/env.ts` validates values at startup and
+fails fast on invalid input.
+
+## Catalog data
+
+- `data/seed/catalog.ts` — 25 curated fragrances, brands, notes, layered
+  pyramids, occasions, and note-family profiles.
+- `lib/seed/schema.ts` — Zod schemas and referential checks; the seeder refuses
+  to write an inconsistent catalog.
+- `lib/db/schema.ts` — Drizzle schema and the source of truth for migrations.
+- `drizzle/` — checked-in SQL migrations.
+
+Prices are indicative Philippine retail estimates for the listed bottle, dated
+`2026-12-12`. They are **not quotes** and will drift; check the retailer before
+buying. Note pyramids are summaries of public fragrance information and may not
+match every batch or concentration. Fragrance data may be incomplete; allergies
+can be triggered by ingredients not listed. Always check the manufacturer's
+ingredient list and patch-test before wearing.
 
 ## Docs
 

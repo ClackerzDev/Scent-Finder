@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
-**Last updated:** 2026-12-11  
-**Status:** Phase 0 complete. Landing and finder redesigns shipped. Phase 1 (catalog DB) next.  
+**Last updated:** 2026-12-12  
+**Status:** Phase 1 complete on embedded PGlite; Neon migration/seed pending credentials.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -50,10 +50,10 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Styling | Tailwind CSS 4.3.3 via `@tailwindcss/turbopack` |
 | Typography | Archivo variable (self-hosted via `next/font/local`, SIL OFL) |
 | Lint | ESLint 9 + `eslint-config-next` |
-| Validation | Zod 4 (`lib/env.ts`) |
-| Database | None yet |
+| Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
+| Database | Drizzle ORM 0.45 + `postgres-js` (Neon) or embedded PGlite (local/tests) |
 | Auth | None yet |
-| Tests | Vitest 4 — config + first unit test |
+| Tests | Vitest 4 — config, seed integrity, and PGlite migration/seed tests |
 | Package manager | npm (`package-lock.json`) |
 
 ### Routes
@@ -61,52 +61,83 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Route | State |
 |---|---|
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
-| `/finder` | Client-side search/filter over hardcoded data |
-| `/scent/[id]` | Dynamic detail page; unknown ID renders `app/not-found.tsx` (see known issues for HTTP status) |
+| `/finder` | Server page loads the cached catalog; client component filters and sorts it |
+| `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
 | loading | `app/loading.tsx` skeleton shell |
 
 ### Data
 
-`data/fragrance.ts` contains:
+`data/seed/catalog.ts` is the curated source of truth for the launch catalog:
 
-- `Occasion`: `Daily | Office | Night Out | Formal`
-- `NoteFamily`: `Fresh | Warm/Sweet | Floral | Woody/Musky | Oud`
-- Five hardcoded fragrances with `notes` (families) and `allNotes` (specific notes)
+- 25 fragrances from 21 brands, each with slug, concentration, audience, season,
+  longevity, sillage, indicative PHP price, and an original description.
+- 77 notes with slugs, names, families, and aliases for search.
+- Layered pyramids: top/heart/base notes with strength 1–5 and dominant flags.
+- Occasions (`Daily | Office | Night Out | Formal`) and a curated family profile
+  (`Fresh | Warm/Sweet | Floral | Woody/Musky | Oud`).
 
-The two note arrays are **not mapped to each other**. This is the main data-model gap.
+`lib/seed/schema.ts` validates the file with Zod and checks cross-references
+(duplicate slugs/names, unknown brands/notes, duplicate note links, missing
+dominant note or layer, unused notes/brands). `lib/seed/seed-database.ts` refuses
+to write an inconsistent catalog.
 
-`lib/config.ts` holds the currency decision: **PHP (Philippine pesos)**, stored as whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
+The seeder is idempotent: it upserts brands, notes, aliases, families, tags, and
+fragrances by slug, replaces each fragrance's note/tag/family links, and deletes
+fragrances dropped from the seed. Unused notes and brands are left in place
+because saved preferences may reference them later.
+
+`lib/dal/catalog.ts` is the only reader. It maps rows to narrow DTOs
+(`CatalogFragrance`, `FragranceDetail`) and caches reads with `'use cache'`,
+`cacheLife("max")`, and the `catalog` tag.
+
+`lib/config.ts` holds the currency decision: **PHP (Philippine pesos)**, stored as
+whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 
 ### Known gaps
 
-- No database, ORM, migrations, or seed script
+- No Neon branch/credentials yet; production migrations and seed are pending.
 - No auth, sessions, or accounts
-- No API routes or Server Actions (the only test covers currency formatting)
+- No API routes or Server Actions yet
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
-- Finder filters the whole catalog in the browser; does not scale
-- Numeric IDs in URLs are not stable/SEO-friendly
-- Under Cache Components/PPR, `/scent/[unknown]` responds HTTP 200 with `noindex` and renders the 404 UI after streaming
+- Finder still filters the whole catalog in the browser (25 rows); planned to move
+  to server-side search/filter when the catalog grows
+- Under Cache Components/PPR, `/scent/[unknown]` responds HTTP 200 with `noindex`
+  and renders the 404 UI after streaming
 - `app/error.tsx` only logs to the console; wire an error reporter in Phase 5
 - No `global-error.tsx` yet
-- Finder and detail pages still use the earlier rounded-card layout (recolored to champagne); an editorial pass is queued
-- Landing page was visually verified at desktop widths; the mobile layout still needs a device pass
+- Landing page was visually verified at desktop widths; the mobile layout still
+  needs a device pass
 - The hero prism is an inline SVG placeholder for a future licensed render or photograph
+- Prices are estimates dated `2026-12-12`; review before launch
 
-### Verified during Phase 0 (2026-12-11)
+### Verified during Phase 1 (2026-12-12)
 
-- `npm run lint` passes.
-- `npm run typecheck` passes (`tsc --noEmit`).
-- `npm run test` passes (3 tests).
-- `npm run build` passes; `/`, `/_not-found`, `/finder` are static and `/scent/[id]` is partial prerender.
-- `npm audit` reports 0 vulnerabilities after `npm audit fix` (cross-spawn, minimatch).
-- Production `next start` sends `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, and HSTS (production only); `X-Powered-By` is absent.
-- `/scent/1` renders the detail page. `/scent/999` returns 200 with `noindex` and the custom 404 UI streamed client-side. Unmatched routes return 404.
+- `npm run test` — 15/15 pass across three files, including a PGlite migration +
+  seed suite (catalog write, idempotent re-run, occasion order, family order,
+  layered note links).
+- `npx tsx scripts/db-seed.ts` with no URL — migrates and seeds in-memory PGlite:
+  25 fragrances, 77 notes, 21 brands.
+- `npm run build` — pass; `/finder` and every `/scent/[slug]` sample prerender,
+  with partial prerender for the dynamic segment.
+- Finder checks in the in-app browser: 25 cards; search `oud` → 2; Formal → 10;
+  include Oud → 2; include Oud + Woody/Musky → 1; include Oud and avoid
+  Woody/Musky → 0 with the empty state; Reset → 25; name and brand sorts correct.
+- Card → `/scent/tom-ford-oud-wood` renders brand, ₱19,000, layered notes, and a
+  canonical slug; no console warnings.
+- Legacy `/scent/3` resolves Oud Wood, canonicalises to the slug, and sends
+  `noindex`.
+- Unknown slug renders the custom 404 UI with `noindex`; status remains 200
+  because the shell streams before the lookup.
+- Lighthouse (desktop, `/finder`): 100 accessibility, 100 best practices, 100 SEO.
 
 ### Next.js 16 notes that matter
 
 - `params` is a Promise in page props; the existing detail page handles this correctly.
+- Under Cache Components, awaiting `params` at the top of a page logs
+  `instant-shell-url-data`; keep the URL-dependent component inside `<Suspense>`
+  (the detail page does) or opt out with `instant = false`.
 - Middleware is now **`proxy.ts`**. Do not use it as the authorization boundary.
 - `cacheComponents: true` is enabled in `next.config.ts`.
   - Session/cookie reads must sit behind `<Suspense>`.
@@ -194,7 +225,7 @@ note_families
 note_family_members        notes → families mapping
 note_aliases               search/normalization
 fragrance_notes            fragrance ↔ note + layer + strength
-fragrance_families         derived/cached family scores
+fragrance_families         curated per-fragrance family profile + weight
 tags                       occasion / season / vibe
 fragrance_tags
 users                      Better Auth tables
@@ -229,7 +260,11 @@ user_note_preferences(
 Rules:
 
 - `fragrance_notes` is the source of truth for perfume-to-note links.
-- `fragrance_families` is derived; never hand-maintain it.
+- `fragrance_families` is a **curated profile**, not derived from notes. Broad
+  note→family overlap (a note can belong to several families) would overstate how
+  many families a fragrance belongs to, so the seed states the profile directly,
+  ordered by weight. This supersedes the earlier "derive it" rule; revisit if the
+  catalog grows large enough to need a scoring model.
 - Allergies are hard exclusions.
 - Required notes are hard requirements.
 - `dislike` can be a penalty or a hard exclusion; expose a user toggle. Default to a strong penalty.
@@ -345,7 +380,7 @@ Do not claim a perfume is allergen-free.
 | Phase | Status | Deliverable |
 |---|---|---|
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
-| 1. Catalog DB | Planned | Neon branch, schema, migrations, 25–50 curated scents, DAL, server-side finder |
+| 1. Catalog DB | Complete locally (2026-12-12); Neon pending | Neon branch, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
 | 2. Anonymous recommender | Planned | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
 | 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
@@ -541,37 +576,129 @@ Estimated effort: 2–3 weeks for a secure v1 for a solo developer.
 
 **Next:** Phase 1 — Neon branch, Drizzle schema with note→family mapping, first migration, 25–50 scent seed, DAL, server-side finder.
 
+### 2026-12-12 — Phase 1: Postgres catalog, Drizzle, and 25 curated scents
+
+**Goal:** Move the catalog out of TypeScript and into Postgres without changing the
+finder's filter semantics or redesigning the UI.
+
+**Changed:**
+
+- `lib/db/schema.ts` — 11 tables: `brands`, `fragrances`, `notes`, `note_aliases`,
+  `note_families`, `note_family_members`, `fragrance_notes`, `tags`,
+  `fragrance_tags`, `fragrance_families`, `fragrance_submissions`; enums, FKs,
+  checks, and join-table indexes. `fragrance_tags.sort_order` keeps the primary
+  occasion on cards.
+- `drizzle/0000_sudden_scream.sql` — first migration, generated by drizzle-kit.
+- `data/seed/catalog.ts` — 25 curated fragrances, 21 brands, 77 notes, layered
+  pyramids, occasions, family profiles, and indicative PHP prices. Unreferenced
+  notes (blackberry, peach, pink pepper, plum) were removed.
+- `lib/seed/schema.ts` — Zod seed schema plus `validateCatalog` referential checks.
+- `lib/seed/seed-database.ts` — idempotent seeder; validates before writing,
+  upserts by slug, replaces per-fragrance links, removes dropped fragrances.
+- `lib/db/client.ts` — one `Database` type; `postgres-js` when `DATABASE_URL` is
+  set, otherwise in-memory PGlite that migrates and seeds itself.
+- `lib/dal/catalog.ts` — `listCatalog` / `getFragrance` with `server-only`,
+  `'use cache'`, `cacheLife("max")`, `cacheTag("catalog")`, DTO mapping, and
+  slug-or-numeric lookup.
+- `lib/catalog/types.ts` — shared DTO types and constant lists.
+- `app/finder/page.tsx` + `app/finder/finder-client.tsx` — split into a server
+  page that loads the catalog and a client component that keeps search, occasion,
+  include, avoid, sort, reset, and the empty state. Cards now show the indicative
+  price and link by slug.
+- `app/scent/[id]/page.tsx` — reads the DAL, renders the layered pyramid and
+  profile facts, canonicalises to the slug, `noindex` for legacy numeric URLs,
+  and keeps `params` inside `<Suspense>`.
+- `scripts/db-seed.ts` + `db:generate`/`db:migrate`/`db:seed`/`db:studio` scripts.
+- `lib/env.ts`, `.env.example` — documented optional `DATABASE_URL` and
+  `DIRECT_DATABASE_URL`; production requires `DATABASE_URL`.
+- `next.config.ts` — `serverExternalPackages` for PGlite and `postgres`.
+- `lib/seed/catalog.test.ts`, `lib/seed/seed-database.test.ts` — seed integrity and
+  PGlite integration tests.
+- Removed `data/fragrance.ts`.
+- `README.md` — DB setup, scripts, catalog data, and price/data caveats.
+
+**Decisions:**
+
+- **PGlite for local development and builds** when `DATABASE_URL` is absent. It
+  runs the same migrations and seed as Neon, so no credentials are needed to
+  develop, test, or build. Production and any environment with a URL use Neon via
+  `postgres-js` with `prepare: false` for PgBouncer.
+- **Catalog reads are cached** under the `catalog` tag with the maximum lifetime.
+  The catalog changes only through an out-of-band seed, so this is safe; call
+  `revalidateTag("catalog")` if reseeding a live process.
+- **Family profiles are curated per fragrance**, not summed from note families;
+  see the corrected rule in Database design.
+- **Filtering stays client-side** for 25 rows. It preserves the current instant
+  feel and avoids URL-state churn; move it into SQL when the catalog grows.
+- **Finder filters by any occasion** (`occasions.includes`), not only the primary
+  one, while cards display the primary occasion.
+- **Search includes note aliases** from the database, so "vanille" can match
+  vanilla, without a separate search index.
+- `pg_trgm` GIN indexes remain deferred to the server-side search phase. PGlite
+  bundles `pg_trgm`, but nothing queries it yet.
+- Kept the redesign intact; only the card footer (price) and links changed.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck` — pass.
+- `npm run test` — 15/15 pass (config, seed integrity, PGlite seed suite).
+- `npx tsx scripts/db-seed.ts` — 25 fragrances, 77 notes, 21 brands in PGlite.
+- `npm run build` — pass; 31 pages generated, catalog routes prerendered.
+- Browser QA on the dev server: 25 cards; search, occasion, include/avoid conflict,
+  reset, empty state, name and brand sorts all correct; card → detail; legacy
+  `/scent/3`; unknown slug; no horizontal overflow; no console warnings.
+- Lighthouse `/finder` (desktop): 100 accessibility, 100 best practices, 100 SEO.
+
+**Known issues / follow-ups:**
+
+- Neon is not connected yet: no `DATABASE_URL`/`DIRECT_DATABASE_URL` or branches.
+  Run `db:migrate` (direct URL) then `db:seed` once credentials exist.
+- Unknown slugs still return HTTP 200 with a streamed 404 and `noindex`.
+- Prices and note pyramids need an owner review before launch.
+- Client-side filtering is intentional at this size; revisit with pagination.
+
+**Next:** Phase 2 — anonymous quiz, scoring function and tests, `/api/recommendations`,
+explanations, and localStorage preferences.
+
 ---
 
-## 11. Immediate next tasks (Phase 1)
+## 11. Immediate next tasks
 
-Done in Phase 0: Zod env validation, baseline security headers, loading/error/not-found pages, Vitest setup, dependency audit, brand/currency decisions.
+Phase 1 is complete against PGlite. Remaining Phase 1 follow-through:
 
-1. Provision Neon Postgres; create `dev` and `production` branches.
-2. Put the pooled `DATABASE_URL` in `.env.local`.
-3. Install: `drizzle-orm`, `drizzle-kit`, `postgres`, `tsx`.
-4. Add `drizzle.config.ts` and make `DATABASE_URL` required in `lib/env.ts`.
-5. Write `lib/db/schema.ts` (notes → families, layers, strength, whole-peso price, audience, season, performance, slug).
-6. Generate and run the first migration.
-7. Create `data/seed/fragrances.json` from the current five scents, then expand to 25–50 with explicit note-to-family mappings.
-8. Write an idempotent `scripts/seed.ts`.
-9. Build `lib/dal/fragrances.ts` and move `/finder` to DB-backed server rendering (read `searchParams` inside `<Suspense>`).
-10. Replace numeric IDs with slugs and keep redirects from numeric URLs.
-11. Write the first scoring-function unit tests.
+1. Create Neon `dev` and `production` branches (Singapore region unless the owner
+   chooses otherwise).
+2. Put the pooled URL in `DATABASE_URL` and the direct URL in
+   `DIRECT_DATABASE_URL` in `.env.local`.
+3. Run `npm run db:migrate` then `npm run db:seed`; confirm 25 fragrances.
+4. Ask the owner to review the 25 scents, note pyramids, and indicative prices.
+5. Run `npm audit` and triage the four moderate dev-only advisories.
 
-Definition of done for Phase 1:
+Definition of done for Phase 1 (met locally):
 
 - Catalog data comes from Postgres.
-- Search and filters work server-side.
-- No database or auth secret reaches the client bundle.
-- Lint, typecheck, and tests pass.
+- Finder filters and detail pages read narrow DTOs, never raw rows.
+- No database secret reaches the client bundle.
+- Lint, typecheck, tests, and build pass.
+
+Phase 2 next:
+
+1. Design the quiz steps: loved/avoided notes, allergy exclusions, occasion,
+   budget, and audience.
+2. Write the pure scoring function with table-driven tests, including hard
+   exclusions for allergies and missing required notes.
+3. Add `/api/recommendations` (Zod-validated) and explain each match.
+4. Store anonymous preferences in `localStorage`; no account required.
+5. Keep allergy copy non-medical: warn, never claim a scent is safe or
+   allergen-free.
 
 ---
 
 ## 12. Environment variables (names only)
 
 ```text
-DATABASE_URL
+DATABASE_URL                # pooled Neon URL used by the app
+DIRECT_DATABASE_URL         # direct Neon URL used by migrations
 BETTER_AUTH_SECRET
 BETTER_AUTH_URL
 RESEND_API_KEY              # or another email provider
@@ -595,10 +722,10 @@ npm run test
 npm run build
 npm start
 
-# once added (Phase 1):
-npm run db:generate
-npm run db:migrate
-npm run db:seed
+npm run db:generate   # new migration from lib/db/schema.ts
+npm run db:migrate    # apply migrations (DIRECT_DATABASE_URL, else DATABASE_URL)
+npm run db:seed       # migrate + seed; uses PGlite when no URL is set
+npm run db:studio     # Drizzle Studio
 ```
 
 Before any implementation, read `AGENTS.md` and the relevant files under `node_modules/next/dist/docs/`.
@@ -609,7 +736,7 @@ Before any implementation, read `AGENTS.md` and the relevant files under `node_m
 
 - Should audience (masculine/feminine/unisex) be a hard filter or a soft preference?
 - Which email provider for Better Auth verification?
-- Which Neon region should production use?
+- Which Neon region should production use? (Default proposal: Singapore.)
 - Do we want a separate staging branch per pull request?
 - Should unknown `/scent/[id]` return a true 404 status, or is a `noindex` 200 acceptable?
 
