@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-12  
-**Status:** Phase 2 (anonymous recommender) implemented on `feat/phase-2-recommender`; merge and the shared `dev` migration are pending.  
+**Status:** Phase 2 merged to `main` (`fd35cfe`); shared Neon `dev` migrated to schema `0001`. Production deploy and migration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -116,8 +116,9 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 
 ### Known gaps
 
-- Neon `dev` still needs migration `0001` (normalized scoring columns) applied;
-  `production` is linked but intentionally unmigrated. Seed both at deploy time.
+- Neon `dev` is migrated and seeded (schema `0001`); `production` is linked but
+  intentionally unmigrated and unseeded. Migrate and seed production at deploy
+  time.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
 - No auth, sessions, or accounts yet; the quiz is anonymous and localStorage-only
@@ -185,10 +186,14 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
   but any dynamic recommendation request fails with the server-side
   `DATABASE_URL is required in production` error; details are not leaked to the
   client.
-- Migration `0001` applied to a personal branch (`dev-skurgee-phase2`, created
-  from `dev`); backfill distribution matched the seed exactly: seasons
+- Migration `0001` was first applied to a personal branch (`dev-skurgee-phase2`,
+  created from `dev`); backfill distribution matched the seed exactly: seasons
   14 all / 3 warm / 8 cool, longevity 4 / 12 / 9, sillage 4 / 11 / 10 across 25
   fragrances.
+- Migration `0001` was then applied to the shared Neon `dev` branch in one
+  transaction with its journal record: 3 NOT NULL columns, 2 range checks,
+  catalog and link counts unchanged, and 2 rows in
+  `drizzle.__drizzle_migrations`.
 
 ### Next.js 16 notes that matter
 
@@ -461,7 +466,7 @@ Do not claim a perfume is allergen-free.
 |---|---|---|
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
 | 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
-| 2. Anonymous recommender | Implemented on `feat/phase-2-recommender` (2026-12-12); merge + `dev` migration pending | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
+| 2. Anonymous recommender | Complete on `main` (2026-12-12); shared Neon `dev` migrated | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
 | 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
 | 5. Hardening + launch | Planned | CSP/headers, E2E tests, accessibility, monitoring, privacy/terms, backup drill |
@@ -882,6 +887,44 @@ attributes, a tested pure scorer, a validated API, a usable quiz, and CI.
 
 ---
 
+### 2026-12-12 — Phase 2 merged to `main`; shared Neon `dev` migrated
+
+**Goal:** Publish the recommender and bring the shared `dev` database to schema
+`0001` without reseeding it.
+
+**Changed:**
+
+- Git — merged `feat/phase-2-recommender` into `main` as merge commit `fd35cfe`;
+  pushed `27ddb15..fd35cfe` to `origin/main`.
+- Shared Neon `dev` (`br-restless-hall-bifnnml5`) — applied migration `0001` in a
+  single transaction: enum, three NOT NULL columns, two range checks, backfill
+  from the existing display strings, and the `drizzle.__drizzle_migrations`
+  journal row (hash `58a644d4…`, journal time `1797080273700`).
+- Existing rows were updated in place; no reseed and no deletes.
+
+**Verification:**
+
+- Shared `dev` now reports 3 new columns, 2 new checks, and 25 fragrances.
+- Backfill distribution matched the seed: seasons 14 all / 3 warm / 8 cool,
+  longevity 4 / 12 / 9, sillage 4 / 11 / 10.
+- Catalog counts unchanged: 77 notes, 21 brands, 194 note links, 41 occasion
+  links, 49 family links, 11 aliases.
+- `drizzle.__drizzle_migrations` holds both entries (0000 and 0001).
+- Sample rows return the expected values (e.g. Blue Talisman all/3/3, Side
+  Effect cool/4/4, L’Homme all/2/2).
+- Push to `origin/main` accepted.
+
+**Known issues / follow-ups:**
+
+- Neon `production` remains unmigrated and unseeded; do that at deploy time.
+- Confirm the GitHub Actions run for the merge commit.
+- `/match` still needs a visual mobile/desktop pass.
+- Personal branch `dev-skurgee-phase2` can now be deleted.
+
+**Next:** Phase 3 — Better Auth, accounts, and saved preferences.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -908,13 +951,13 @@ Phase 2 follow-through:
    the owner before recommending anything publicly.
 2. Run a visual browser pass on `/match` at mobile and desktop widths, including
    localStorage restore, empty results, and the allergy warning.
-3. Merge `feat/phase-2-recommender`, then apply migration `0001` once to the
-   shared Neon `dev` branch with the direct URL:
-   `npm run db:migrate` (loads `.env.local`). Verify the three normalized columns
-   and constraint names; re-seed only if seed content also changed.
-4. Delete the personal branch `dev-skurgee-phase2` after shared `dev` is
-   migrated.
-5. Add rate limiting and a CSP before the endpoint is public (Phase 5).
+3. Confirm the GitHub Actions run on `main` passes (lint, typecheck, test,
+   build). The workflow needs no production secrets.
+4. Delete the personal branch `dev-skurgee-phase2` once the shared `dev` branch
+   is confirmed healthy.
+5. At deploy time, migrate and seed the Neon `production` branch, then verify
+   the live catalog and `/api/recommendations`.
+6. Add rate limiting and a CSP before the endpoint is public (Phase 5).
 
 ---
 
