@@ -18,6 +18,11 @@ export type Audience = "masculine" | "feminine" | "unisex";
 
 export type NoteLayer = "top" | "heart" | "base";
 
+/** Normalized season bucket used by scoring. The display string stays separate. */
+export type SeasonCode = "all" | "warm" | "cool";
+
+export const SEASON_CODES: SeasonCode[] = ["all", "warm", "cool"];
+
 export const OCCASIONS: ("All" | Occasion)[] = [
   "All",
   "Daily",
@@ -58,8 +63,11 @@ export interface CatalogFragrance {
 /** Everything the detail page needs. */
 export interface FragranceDetail extends CatalogFragrance {
   season: string;
+  seasonCode: SeasonCode;
   longevity: string;
+  longevityLevel: number;
   sillage: string;
+  sillageLevel: number;
   notes: Record<NoteLayer, string[]>;
   dominantNotes: string[];
 }

@@ -53,9 +53,15 @@ export default function RootLayout({
               </Link>
               <Link
                 href="/finder"
-                className="border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.24em] text-bone transition hover:border-champagne"
+                className="text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone md:text-[10px] md:tracking-[0.24em]"
               >
                 Finder
+              </Link>
+              <Link
+                href="/match"
+                className="border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.24em] text-bone transition hover:border-champagne"
+              >
+                Match
               </Link>
             </div>
           </div>
@@ -87,6 +93,9 @@ export default function RootLayout({
               </Link>
               <Link href="/finder" className="transition hover:text-bone">
                 Finder
+              </Link>
+              <Link href="/match" className="transition hover:text-bone">
+                Match
               </Link>
             </div>
           </div>
