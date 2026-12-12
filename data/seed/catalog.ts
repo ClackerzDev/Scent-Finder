@@ -47,6 +47,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "A bright pear-and-bergamot opening over soft ambroxan and musk. Clean enough for daylight, polished enough for dinner.",
     occasions: ["Daily"],
@@ -70,6 +73,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Rum, cinnamon, and tobacco over vanilla. A dense, boozy gourmand built for cool evenings.",
     occasions: ["Night Out"],
@@ -92,6 +98,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "A restrained oud: cardamom and sandalwood keep the resin smooth, with vetiver and vanilla underneath.",
     occasions: ["Formal"],
@@ -115,6 +124,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Crisp apple and ginger over sage, amberwood, and tonka. A versatile fresh-sweet designer staple.",
     occasions: ["Daily", "Office"],
@@ -138,6 +150,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Moderate (6–8 h)",
     sillage: "Intimate",
+    seasonCode: "all",
+    longevityLevel: 2,
+    sillageLevel: 2,
     description:
       "Powdery iris and neroli over amber and cedar. Quiet, clean, and office-friendly.",
     occasions: ["Office", "Daily"],
@@ -160,6 +175,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Grapefruit and mint over ginger, jasmine, and a cedar-incense base. A polished all-rounder.",
     occasions: ["Office", "Daily"],
@@ -187,6 +205,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "all",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Bergamot and pepper over lavender and star anise, with ambroxan and vanilla in the base. Sharp, loud, and long-lasting.",
     occasions: ["Daily"],
@@ -213,6 +234,9 @@ const fragrances: SeedFragrance[] = [
     season: "Warm weather",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "warm",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Marine freshness with rosemary and sage, grounded by incense and patchouli. Professional and composed.",
     occasions: ["Office", "Formal"],
@@ -237,6 +261,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "all",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Pineapple and blackcurrant over birch and patchouli, with ambergris and musk underneath. Fruity, smoky, and confident.",
     occasions: ["Formal", "Night Out"],
@@ -265,6 +292,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Strong",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 4,
     description:
       "Saffron and jasmine over amberwood and ambergris. Sweet, airy, and instantly recognizable.",
     occasions: ["Night Out", "Formal"],
@@ -289,6 +319,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Apple and lavender over geranium and violet, with vanilla and guaiac wood in the base. Sweet, spicy, and polished.",
     occasions: ["Night Out", "Daily"],
@@ -317,6 +350,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Moderate",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 3,
     description:
       "Lavender and citrus over cinnamon, honey, and tobacco, finished with vanilla and tonka. A warm barbershop gourmand.",
     occasions: ["Formal", "Night Out"],
@@ -344,6 +380,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Creamy sandalwood and cedar with cardamom, iris, and leather. Dry, woody, and unmistakable.",
     occasions: ["Daily", "Formal"],
@@ -370,6 +409,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Moderate (6–8 h)",
     sillage: "Intimate",
+    seasonCode: "all",
+    longevityLevel: 2,
+    sillageLevel: 2,
     description:
       "Bergamot and juniper over incense and pine, with sandalwood and vanilla underneath. Woody and slightly smoky.",
     occasions: ["Daily"],
@@ -397,6 +439,9 @@ const fragrances: SeedFragrance[] = [
     season: "Warm weather",
     longevity: "Moderate (6–8 h)",
     sillage: "Intimate",
+    seasonCode: "warm",
+    longevityLevel: 2,
+    sillageLevel: 2,
     description:
       "Fig leaf and green notes over coconut, cedar, and musk. A fresh, milky fig in the shade.",
     occasions: ["Daily"],
@@ -421,6 +466,9 @@ const fragrances: SeedFragrance[] = [
     season: "Warm weather",
     longevity: "Moderate (6–8 h)",
     sillage: "Intimate",
+    seasonCode: "warm",
+    longevityLevel: 2,
+    sillageLevel: 2,
     description:
       "Sea salt and grapefruit over sage, with cedar and red algae. Breezy and understated.",
     occasions: ["Daily", "Office"],
@@ -445,6 +493,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Orange and bergamot over jasmine, rose, and lychee, with patchouli and vanilla in the base. Bright, floral, and polished.",
     occasions: ["Office", "Night Out"],
@@ -473,6 +524,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Pear and melon over a full floral heart of jasmine, tuberose, and rose, with orris and musk underneath. Luminous and classic.",
     occasions: ["Formal", "Office"],
@@ -502,6 +556,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Bergamot and lemon over iris, jasmine, and rose, with vanilla, tonka, leather, and incense. A warm oriental classic.",
     occasions: ["Formal"],
@@ -531,6 +588,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Mandarin and lavender over jasmine and orange blossom, with vanilla and musk in the base. A clean floral with a lavender edge.",
     occasions: ["Office", "Night Out"],
@@ -558,6 +618,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Cotton candy and bergamot over caramel, honey, and jasmine, with patchouli, chocolate, and vanilla. A maximal gourmand.",
     occasions: ["Night Out"],
@@ -586,6 +649,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 3,
+    sillageLevel: 4,
     description:
       "Cardamom and lavender over iris, with vanilla, sandalwood, and cedar. A smoother, darker Le Male.",
     occasions: ["Night Out"],
@@ -610,6 +676,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Tobacco leaf and spices over vanilla and cacao, with tonka and dried fruits. Rich, sweet, and cold-weather only.",
     occasions: ["Formal", "Night Out"],
@@ -635,6 +704,9 @@ const fragrances: SeedFragrance[] = [
     season: "Cool weather",
     longevity: "Very long-lasting (10+ h)",
     sillage: "Strong",
+    seasonCode: "cool",
+    longevityLevel: 4,
+    sillageLevel: 4,
     description:
       "Oregano and pepper over incense, myrrh, and amber, with leather, oud, and patchouli underneath. Dense, resinous, and divisive.",
     occasions: ["Formal", "Night Out"],
@@ -665,6 +737,9 @@ const fragrances: SeedFragrance[] = [
     season: "All season",
     longevity: "Long-lasting (8–10 h)",
     sillage: "Moderate",
+    seasonCode: "all",
+    longevityLevel: 3,
+    sillageLevel: 3,
     description:
       "Pineapple and grapefruit over cedar, patchouli, and jasmine, with oakmoss and musk. A bright, woody fruit scent.",
     occasions: ["Daily", "Night Out"],

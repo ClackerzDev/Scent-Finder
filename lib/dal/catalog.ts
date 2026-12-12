@@ -227,8 +227,11 @@ export async function getFragrance(
       priceUpdatedAt: fragrances.priceUpdatedAt,
       description: fragrances.description,
       season: fragrances.season,
+      seasonCode: fragrances.seasonCode,
       longevity: fragrances.longevity,
+      longevityLevel: fragrances.longevityLevel,
       sillage: fragrances.sillage,
+      sillageLevel: fragrances.sillageLevel,
     })
     .from(fragrances)
     .innerJoin(brands, eq(fragrances.brandId, brands.id))
@@ -306,8 +309,11 @@ export async function getFragrance(
     searchText: buildSearchText(row, allNotes, aliasesByName),
     description: row.description,
     season: row.season,
+    seasonCode: row.seasonCode,
     longevity: row.longevity,
+    longevityLevel: row.longevityLevel,
     sillage: row.sillage,
+    sillageLevel: row.sillageLevel,
     notes: layered,
     dominantNotes: noteRows
       .filter((note) => note.isDominant)

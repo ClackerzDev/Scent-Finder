@@ -304,10 +304,10 @@ export default function Home() {
 
           <div className="reveal reveal-3 mt-11 flex items-center gap-8 md:mt-14">
             <Link
-              href="/finder"
+              href="/match"
               className="border-b border-champagne/60 pb-2 text-[11px] font-semibold uppercase tracking-[0.28em] text-bone transition hover:border-champagne"
             >
-              Start the finder
+              Start the match
             </Link>
             <a
               href="#how-it-works"
@@ -420,14 +420,20 @@ export default function Home() {
           </h2>
           <div className="flex flex-col items-start gap-4">
             <Link
-              href="/finder"
+              href="/match"
               className="group inline-flex items-center gap-4 text-[10px] uppercase tracking-[0.3em] text-bone"
             >
-              Open the finder
+              Open the match
               <span
                 aria-hidden
                 className="h-px w-10 bg-champagne transition-all duration-300 group-hover:w-16"
               />
+            </Link>
+            <Link
+              href="/finder"
+              className="text-[10px] uppercase tracking-[0.2em] text-bone/50 transition hover:text-bone"
+            >
+              Or browse the full catalog
             </Link>
             <p className="text-[10px] uppercase tracking-[0.24em] text-bone/55">
               Free · No account required

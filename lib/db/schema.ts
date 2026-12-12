@@ -36,6 +36,7 @@ export const fragranceStatusEnum = pgEnum("fragrance_status", [
   "archived",
 ]);
 export const tagKindEnum = pgEnum("tag_kind", ["occasion", "season", "vibe"]);
+export const seasonCodeEnum = pgEnum("season_code", ["all", "warm", "cool"]);
 export const submissionStatusEnum = pgEnum("submission_status", [
   "pending",
   "approved",
@@ -74,6 +75,14 @@ export const fragrances = pgTable(
     season: text("season").notNull(),
     longevity: text("longevity").notNull(),
     sillage: text("sillage").notNull(),
+    /**
+     * Machine-scoreable copy of the display strings above. The text columns stay
+     * because they are what people read on cards and detail pages; these columns
+     * exist so the recommender never has to parse prose.
+     */
+    seasonCode: seasonCodeEnum("season_code").notNull().default("all"),
+    longevityLevel: integer("longevity_level").notNull().default(3),
+    sillageLevel: integer("sillage_level").notNull().default(3),
     description: text("description").notNull(),
     status: fragranceStatusEnum("status").notNull().default("published"),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -88,6 +97,14 @@ export const fragrances = pgTable(
     index("fragrances_brand_id_idx").on(table.brandId),
     index("fragrances_name_idx").on(table.name),
     check("fragrances_price_non_negative", sql`${table.pricePhp} >= 0`),
+    check(
+      "fragrances_longevity_level_range",
+      sql`${table.longevityLevel} between 1 and 5`
+    ),
+    check(
+      "fragrances_sillage_level_range",
+      sql`${table.sillageLevel} between 1 and 5`
+    ),
   ]
 );
 

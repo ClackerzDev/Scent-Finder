@@ -37,6 +37,8 @@ export const audienceSchema = z.enum(["masculine", "feminine", "unisex"]);
 
 export const noteLayerSchema = z.enum(["top", "heart", "base"]);
 
+export const seasonCodeSchema = z.enum(["all", "warm", "cool"]);
+
 export const seedBrandSchema = z.object({
   slug,
   name: z.string().min(1),
@@ -65,8 +67,11 @@ export const seedFragranceSchema = z.object({
   pricePhp: z.number().int().positive(),
   priceUpdatedAt: isoDate,
   season: z.string().min(1),
+  seasonCode: seasonCodeSchema,
   longevity: z.string().min(1),
+  longevityLevel: z.number().int().min(1).max(5),
   sillage: z.string().min(1),
+  sillageLevel: z.number().int().min(1).max(5),
   description: z.string().min(20),
   occasions: z.array(occasionSchema).min(1),
   families: z.array(noteFamilySchema).min(1),

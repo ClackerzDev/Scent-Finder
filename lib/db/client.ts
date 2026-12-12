@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
+import { resolveDatabaseMode } from "./runtime";
 import * as schema from "./schema";
 
 /**
@@ -31,9 +32,15 @@ export function getDb(): Promise<Database> {
 }
 
 async function createDb(): Promise<Database> {
-  const url = process.env.DATABASE_URL;
+  const mode = resolveDatabaseMode();
 
-  if (url) {
+  if (mode === "postgres") {
+    const url = process.env.DATABASE_URL?.trim();
+    if (!url) {
+      // resolveDatabaseMode only returns "postgres" when a URL is present.
+      throw new Error("DATABASE_URL disappeared after database mode selection.");
+    }
+
     const [{ default: postgres }, { drizzle }] = await Promise.all([
       import("postgres"),
       import("drizzle-orm/postgres-js"),

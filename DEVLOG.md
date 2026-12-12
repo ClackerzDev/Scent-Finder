@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-12  
-**Status:** Phase 1 complete; Neon `dev` branch seeded, `production` branch pending deploy.  
+**Status:** Phase 2 (anonymous recommender) implemented on `feat/phase-2-recommender`; merge and the shared `dev` migration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -53,7 +53,8 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
 | Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
 | Auth | None yet |
-| Tests | Vitest 4 — config, seed integrity, and PGlite migration/seed tests |
+| Tests | Vitest 4 — 40 tests across 6 files: currency, seed integrity, PGlite migration/seed, runtime guard, quiz input validation, scorer |
+| CI | GitHub Actions: lint, typecheck, test, build on pushes to `main` and every PR |
 | Package manager | npm (`package-lock.json`) |
 
 ### Routes
@@ -62,6 +63,8 @@ The app ranks perfumes against those preferences, explains why each match was ch
 |---|---|
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Server page loads the cached catalog; client component filters and sorts it |
+| `/match` | Three-step preference quiz; restores versioned `localStorage` answers and renders ranked, explained matches |
+| `/api/recommendations` | `POST` only; Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
 | `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
@@ -73,6 +76,9 @@ The app ranks perfumes against those preferences, explains why each match was ch
 
 - 25 fragrances from 21 brands, each with slug, concentration, audience, season,
   longevity, sillage, indicative PHP price, and an original description.
+- Each fragrance also carries machine-scoreable fields: `season_code`
+  (`all | warm | cool`), `longevity_level` (1–5), and `sillage_level` (1–5).
+  The human-readable season/longevity/sillage strings remain for the UI.
 - 77 notes with slugs, names, families, and aliases for search.
 - Layered pyramids: top/heart/base notes with strength 1–5 and dominant flags.
 - Occasions (`Daily | Office | Night Out | Formal`) and a curated family profile
@@ -88,19 +94,35 @@ fragrances by slug, replaces each fragrance's note/tag/family links, and deletes
 fragrances dropped from the seed. Unused notes and brands are left in place
 because saved preferences may reference them later.
 
-`lib/dal/catalog.ts` is the only reader. It maps rows to narrow DTOs
-(`CatalogFragrance`, `FragranceDetail`) and caches reads with `'use cache'`,
+`lib/dal/catalog.ts` serves the finder and detail pages. It maps rows to narrow
+DTOs (`CatalogFragrance`, `FragranceDetail`) and caches reads with `'use cache'`,
 `cacheLife("max")`, and the `catalog` tag.
+
+`lib/dal/recommendations.ts` serves the quiz: it loads published candidates with
+note slugs, strengths, dominance, and family weights, plus the note options used
+by the picker. It shares the `catalog` cache tag.
+
+`lib/recommendations/` contains the client-safe types (`types.ts`), the Zod input
+schemas (`input.ts`), and the pure scorer (`score.ts`). The scorer has no DB or
+framework imports, which keeps it unit-testable and versioned independently.
+
+`lib/db/runtime.ts` chooses the database driver. Production without
+`DATABASE_URL` throws instead of silently starting with in-memory PGlite; the
+only exception is the `next build` prerender phase, so CI can build without
+secrets.
 
 `lib/config.ts` holds the currency decision: **PHP (Philippine pesos)**, stored as
 whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 
 ### Known gaps
 
-- Neon `production` is linked but intentionally unmigrated; seed it at deploy time.
-- Embedded PGlite remains the fallback when `DATABASE_URL` is absent (CI, fresh clones, tests).
-- No auth, sessions, or accounts
-- No API routes or Server Actions yet
+- Neon `dev` still needs migration `0001` (normalized scoring columns) applied;
+  `production` is linked but intentionally unmigrated. Seed both at deploy time.
+- Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
+  absent. Production throws instead of falling back.
+- No auth, sessions, or accounts yet; the quiz is anonymous and localStorage-only
+- No Server Actions yet; the only API route is `POST /api/recommendations`
+- No rate limiting on the recommendation endpoint yet (Phase 5)
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder still filters the whole catalog in the browser (25 rows); planned to move
   to server-side search/filter when the catalog grows
@@ -145,6 +167,28 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
   loaded (build reports `Environments: .env.local`).
 - Browser QA against Neon: `/finder` shows 25 cards and prices; Oud Wood detail
   renders notes, price, and canonical slug; no console warnings.
+
+### Verified during Phase 2 (2026-12-12)
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (40/40 across six files),
+  and `npm run build` pass.
+- `POST /api/recommendations` smoke-tested against a local dev server:
+  - valid quiz payload → 200 with ranked matches, reasons, and exclusion counts;
+  - empty taste preferences → 400 with a usable message;
+  - unknown note slug → 422 and no scoring;
+  - non-JSON content type → 415.
+- Sanity-checked ranking: “vanilla + Warm/Sweet + Night Out + cool weather +
+  ₱20,000” returns Layton, Side Effect, and Le Male Le Parfum at 94% before the
+  cheaper tie-break, with reasons naming vanilla, the family, occasion, season,
+  and budget.
+- Production guard: `npm start` without `DATABASE_URL` serves prerendered pages
+  but any dynamic recommendation request fails with the server-side
+  `DATABASE_URL is required in production` error; details are not leaked to the
+  client.
+- Migration `0001` applied to a personal branch (`dev-skurgee-phase2`, created
+  from `dev`); backfill distribution matched the seed exactly: seasons
+  14 all / 3 warm / 8 cool, longevity 4 / 12 / 9, sillage 4 / 11 / 10 across 25
+  fragrances.
 
 ### Next.js 16 notes that matter
 
@@ -339,6 +383,28 @@ Implementation:
 - Return top 20 with match percentage and explanations.
 - Version the scoring algorithm so results are reproducible.
 
+Implemented as `rules-v1` (Phase 2, `lib/recommendations/score.ts`):
+
+```text
+Hard filters: allergy present, required note missing, price > budget,
+              strict audience mismatch (unisex is always kept)
+Note score:   love ×3, required ×2.6, like ×1.6, multiplied by strength/5
+              and ×1.25 when the note is dominant; divided by the total
+              requested-note weight, capped at 1
+Avoid score:  1 − (sum of avoided-note strength factors / avoided count)
+Family:       0.65 × matched family weight share + 0.35 × matched/requested
+Occasion:     primary 1.0, secondary 0.85, absent 0; averaged over selections
+Season:       exact 1.0, all-season 0.65, opposite 0
+Performance:  1 − |level − target| / 2.5
+Weights:      notes 0.42, avoid 0.12, families 0.16, occasions 0.12,
+              season 0.07, longevity 0.05, sillage 0.06
+```
+
+Unanswered dimensions are omitted and the remaining weights are renormalized,
+so a shorter quiz is not penalized for questions it never asked. Results below
+20% are hidden, the displayed maximum is 99%, and at most 12 matches are
+returned. Notes are matched by slug, never database id.
+
 Explainability examples:
 
 - "You love vanilla; this has vanilla in the base at 4/5."
@@ -395,7 +461,7 @@ Do not claim a perfume is allergen-free.
 |---|---|---|
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
 | 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
-| 2. Anonymous recommender | Planned | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
+| 2. Anonymous recommender | Implemented on `feat/phase-2-recommender` (2026-12-12); merge + `dev` migration pending | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
 | 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
 | 5. Hardening + launch | Planned | CSP/headers, E2E tests, accessibility, monitoring, privacy/terms, backup drill |
@@ -732,6 +798,90 @@ explanations, and localStorage preferences.
 
 ---
 
+### 2026-12-12 — Phase 2: anonymous recommender, scoring, and `/match`
+
+**Goal:** Ship an anonymous, rules-based recommender: normalized scoring
+attributes, a tested pure scorer, a validated API, a usable quiz, and CI.
+
+**Changed:**
+
+- `lib/db/schema.ts`, `drizzle/0001_colorful_sheva_callister.sql` — added
+  `season_code` (`all | warm | cool`), `longevity_level` (1–5), and
+  `sillage_level` (1–5) with range checks. The migration backfills values from
+  the existing display strings, then the seed supplies explicit values.
+- `data/seed/catalog.ts`, `lib/seed/schema.ts`, `lib/seed/seed-database.ts` —
+  explicit normalized values for all 25 fragrances; Zod validates ranges.
+- `lib/catalog/types.ts`, `lib/dal/catalog.ts` — detail DTOs expose the new
+  fields without changing display strings.
+- `lib/recommendations/types.ts` — client-safe recommendation DTOs and the
+  request/response contract.
+- `lib/recommendations/input.ts` — Zod schemas: slug-only notes, per-bucket
+  limits, duplicate rejection, cross-bucket overlap rejection, budget bounds,
+  and “at least one taste preference”.
+- `lib/recommendations/score.ts` — pure `rules-v1` scorer with hard exclusions,
+  weighted soft scoring, renormalization, explanations, 20% relevance floor,
+  99% display cap, and 12-result limit.
+- `lib/dal/recommendations.ts` — cached candidate and quiz-option reads (note
+  slugs, strength, dominance, family weights).
+- `app/api/recommendations/route.ts` — `POST` only; JSON/content-type/size
+  checks, Zod validation, unknown-slug rejection, `no-store`, no writes.
+- `app/match/page.tsx`, `app/match/match-client.tsx` — three-step quiz (notes,
+  taste, context), searchable note picker with Love/Like/Avoid/Allergy/Must
+  buckets, versioned `localStorage` restore/sanitize, results with reasons,
+  matched/avoided notes, exclusion counts, and allergy safety copy.
+- `app/layout.tsx`, `app/page.tsx` — `/match` is now the primary CTA; `/finder`
+  remains the catalog browser.
+- `lib/db/runtime.ts`, `lib/db/client.ts` — production refuses to fall back to
+  PGlite when `DATABASE_URL` is missing; build-phase prerender is exempt.
+- `.github/workflows/ci.yml` — lint, typecheck, test, and build on `main` pushes
+  and pull requests, with no production secrets.
+- Tests: `lib/recommendations/input.test.ts` (schema rules),
+  `lib/recommendations/score.test.ts` (ranking, exclusions, penalties, season
+  credit, explanations, relevance floor, exclusion counting), and
+  `lib/db/runtime.test.ts` (production guard and build-phase exemption).
+
+**Decisions:**
+
+- Notes are identified by slug in the quiz and API; database ids never cross the
+  wire.
+- Allergy notes, missing required notes, over-budget fragrances, and strict
+  audience mismatches are hard filters. Avoid notes are penalties only.
+- Unisex is always kept under strict audience; strict means “remove the opposite
+  marketed audience”.
+- Unanswered dimensions are omitted and weights renormalized; a short quiz is
+  not punished.
+- Display match percentages are capped at 99% and results below 20% are hidden.
+- Quiz state stays in versioned `localStorage` (`scent-match.match-preferences.v1`);
+  anonymous preferences never touch the database.
+- No rate limiting yet; the endpoint is stateless and bounded by payload size.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (40/40), `npm run build`.
+- API smoke tests: valid request 200; empty taste 400; unknown slug 422;
+  non-JSON 415; allergy exclusion count and zero-bergamot result verified.
+- Production guard verified with `npm start` and no `DATABASE_URL`.
+- Migration applied to personal branch `dev-skurgee-phase2`
+  (`br-steep-fog-biyvotxb`) from `dev`; backfill matched seed distribution and
+  the `drizzle.__drizzle_migrations` record was inserted.
+
+**Known issues / follow-ups:**
+
+- Shared Neon `dev` still needs migration `0001` after this branch merges:
+  run `npm run db:migrate` with the direct URL. The backfill makes the columns
+  correct without a reseed; run `npm run db:seed` only to pick up seed changes.
+  Do not run `db:seed` casually on shared data.
+- `/match` has HTML/API smoke coverage but not a visual browser pass at mobile
+  and desktop widths yet.
+- Personal Neon branch `dev-skurgee-phase2` can be deleted after the shared
+  branch is migrated.
+- Rate limiting, CSP, and E2E tests remain Phase 5.
+
+**Next:** Merge `feat/phase-2-recommender`, migrate and verify the shared Neon
+`dev` branch, then start Phase 3 (Better Auth + saved preferences).
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -752,16 +902,19 @@ Definition of done for Phase 1 (met locally):
 - No database secret reaches the client bundle.
 - Lint, typecheck, tests, and build pass.
 
-Phase 2 next:
+Phase 2 follow-through:
 
-1. Design the quiz steps: loved/avoided notes, allergy exclusions, occasion,
-   budget, and audience.
-2. Write the pure scoring function with table-driven tests, including hard
-   exclusions for allergies and missing required notes.
-3. Add `/api/recommendations` (Zod-validated) and explain each match.
-4. Store anonymous preferences in `localStorage`; no account required.
-5. Keep allergy copy non-medical: warn, never claim a scent is safe or
-   allergen-free.
+1. Review the quiz copy, scoring weights, and the 20%/99% display choices with
+   the owner before recommending anything publicly.
+2. Run a visual browser pass on `/match` at mobile and desktop widths, including
+   localStorage restore, empty results, and the allergy warning.
+3. Merge `feat/phase-2-recommender`, then apply migration `0001` once to the
+   shared Neon `dev` branch with the direct URL:
+   `npm run db:migrate` (loads `.env.local`). Verify the three normalized columns
+   and constraint names; re-seed only if seed content also changed.
+4. Delete the personal branch `dev-skurgee-phase2` after shared `dev` is
+   migrated.
+5. Add rate limiting and a CSP before the endpoint is public (Phase 5).
 
 ---
 
@@ -806,11 +959,15 @@ Before any implementation, read `AGENTS.md` and the relevant files under `node_m
 
 ## 14. Open questions
 
-- Should audience (masculine/feminine/unisex) be a hard filter or a soft preference?
 - Which email provider for Better Auth verification?
 - Which Neon region should production use? (Resolved: Singapore.)
 - Do we want a separate staging branch per pull request?
 - Should unknown `/scent/[id]` return a true 404 status, or is a `noindex` 200 acceptable?
+- Phase 3: when a signed-in user has both local quiz answers and saved
+  preferences, which wins, and do we merge or prompt?
+- Revisit the 20% relevance floor and 99% cap once real feedback data exists.
+- Audience is resolved for now: soft by default, with an explicit strict toggle
+  that keeps unisex.
 
 ---
 
