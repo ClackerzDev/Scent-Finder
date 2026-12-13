@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-13  
-**Status:** Phase 2 `/match` is canonical on `main` (`ea9cc10`); the conflicting local `/quiz` merge was reverted and archived on `backup-local-quiz`. Shared Neon `dev` migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
+**Status:** Phase 2 is live on `main` with both recommenders: the four-step `/quiz` (restored from `backup-local-quiz`) and the long-form `/match`. They use isolated engines and endpoints. Shared Neon `dev` is migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -1042,6 +1042,75 @@ lib/catalog/types.ts(13,1): error TS1185: Merge conflict marker encountered.
 3. **Rate limiting:** `/api/recommendations` currently has no rate limit;
    `lib/security/rate-limit.ts` exists only on `backup-local-quiz`.
 4. **Production:** Neon `production` still needs migration `0001` and a seed.
+
+### 2026-12-13 — Quiz restored alongside `/match`
+
+**Goal:** Bring back the four-step `/quiz` from `backup-local-quiz` so the
+project can continue, without repeating the merge that broke `main`.
+
+**Approach:** The quiz is restored as an isolated vertical slice rather than by
+merging the branches. `/match` keeps its working `lib/recommendations/*` engine
+and contract; `/quiz` keeps its tested `lib/matching/*` engine. This avoids
+reintroducing the branch-wide conflicts in the seed schema, catalog types, and
+API route.
+
+**Changed:**
+
+- Restored `app/quiz/page.tsx`, `app/quiz/quiz-client.tsx`,
+  `app/quiz/results/page.tsx`, `app/quiz/results/results-client.tsx`,
+  `lib/matching/*` (including both test files), and
+  `lib/security/rate-limit.ts`.
+- Added `listMatchCatalog()` to `lib/dal/catalog.ts`. It reads note strength,
+  per-note families, aliases, and dominant flags that the finder DTO omits, and
+  is cached under the same `catalog` tag.
+- Added `AUDIENCE_VALUES`, `OCCASION_VALUES`, `NOTE_FAMILY_VALUES`,
+  `SEASON_VALUES`, and `Season` to `lib/catalog/types.ts`. These are additive;
+  the existing finder types and `SeasonCode` are unchanged.
+- Added `POST /api/quiz/recommendations`, carrying over the quiz's 8 KB body
+  cap, same-origin check, hashed-key rate limit (60/min), and generic errors.
+- Pointed the quiz results page at `/api/quiz/recommendations`.
+- Added Quiz links to the nav, footer, hero, and closing CTA while keeping
+  Match.
+
+**Semantics preserved:**
+
+- Avoided families and notes are hard exclusions.
+- Must-have families and notes are hard requirements.
+- Budget is a hard maximum against the current bottle price.
+- No allergy field and no allergy-free claim.
+- Top 10 results, 20% floor, match percentage computed on the server.
+
+**Verification:**
+
+- `npm run lint` passes.
+- `npm run typecheck` passes.
+- `npm test` passes: 8 files, 69 tests (40 existing + 29 restored).
+- `npm run build` passes: 36 pages; `/quiz` and `/match` are static,
+  `/api/quiz/recommendations` and `/api/recommendations` are dynamic.
+- Dev and production servers both return 200 for `/quiz` and
+  `POST /api/quiz/recommendations`.
+- Browser pass: selected Fresh + Bergamot, avoided Oud, chose Daily and
+  All season, set a ₱20,000 budget, submitted, and reached `/quiz/results`
+  with 20 of 25 eligible, 5 exclusions, top 10 shown, and no console errors.
+
+**Notes:**
+
+- Running `npm run build` while `next dev` is running replaces `.next` under the
+  dev server and makes its API routes return empty 500s. Restart `next dev`
+  after a build; the code is fine.
+- `backup-local-quiz` can now be deleted once the restored slice is confirmed in
+  CI: `git branch -D backup-local-quiz`.
+
+**Open questions:**
+
+1. **Two engines:** `/quiz` and `/match` score differently today. Decide
+   whether to keep both long term or unify on one contract, then migrate the
+   losing UI and delete its engine.
+2. **Rate limiting:** only the quiz endpoint has it. Add equivalent protection
+   to `/api/recommendations` before public traffic.
+3. **Allergy:** `/match` still exposes allergy filtering while `/quiz` does not.
+   Confirm the intended product position and keep safety copy consistent.
+4. **Production:** migrate and seed Neon `production` before deploy.
 
 ---
 

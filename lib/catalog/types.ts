@@ -16,6 +16,40 @@ export type NoteFamily =
 
 export type Audience = "masculine" | "feminine" | "unisex";
 
+/**
+ * Runtime value lists for the closed vocabularies. The quiz's Zod schemas use
+ * these tuples; the finder and detail pages keep using the plain arrays below.
+ */
+export const AUDIENCE_VALUES = [
+  "masculine",
+  "feminine",
+  "unisex",
+] as const;
+
+export const OCCASION_VALUES = [
+  "Daily",
+  "Office",
+  "Night Out",
+  "Formal",
+] as const;
+
+export const NOTE_FAMILY_VALUES = [
+  "Fresh",
+  "Warm/Sweet",
+  "Floral",
+  "Woody/Musky",
+  "Oud",
+] as const;
+
+/** Display strings stored in `fragrances.season`; scoring uses `SeasonCode`. */
+export const SEASON_VALUES = [
+  "Warm weather",
+  "Cool weather",
+  "All season",
+] as const;
+
+export type Season = (typeof SEASON_VALUES)[number];
+
 export type NoteLayer = "top" | "heart" | "base";
 
 /** Normalized season bucket used by scoring. The display string stays separate. */

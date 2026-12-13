@@ -309,6 +309,12 @@ export default function Home() {
             >
               Start the match
             </Link>
+            <Link
+              href="/quiz"
+              className="text-[10px] uppercase tracking-[0.28em] text-bone/55 transition hover:text-bone"
+            >
+              Take the quiz
+            </Link>
             <a
               href="#how-it-works"
               aria-label="Scroll to how it works"
@@ -428,6 +434,12 @@ export default function Home() {
                 aria-hidden
                 className="h-px w-10 bg-champagne transition-all duration-300 group-hover:w-16"
               />
+            </Link>
+            <Link
+              href="/quiz"
+              className="text-[10px] uppercase tracking-[0.2em] text-bone/50 transition hover:text-bone"
+            >
+              Or take the four-step quiz
             </Link>
             <Link
               href="/finder"

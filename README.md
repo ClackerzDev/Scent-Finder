@@ -5,9 +5,10 @@ blind-buying: notes they love or avoid, occasions, seasons, performance, and
 budget.
 
 The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
-finder and detail pages through a server-only data access layer. The
-recommendation quiz, accounts, and feedback features are planned in
-`DEVLOG.md`, which is the project's working memory and handoff document.
+finder and detail pages through a server-only data access layer. Two
+recommenders sit on top of it: a four-step quiz at `/quiz` and a longer
+preference form at `/match`. Accounts and feedback are planned in `DEVLOG.md`,
+which is the project's working memory and handoff document.
 
 ## Stack
 
@@ -68,6 +69,22 @@ npm run db:seed             # migrate + upsert the curated catalog
 
 `db:migrate` and `db:seed` load `.env.local` through `@next/env`. The default
 `production` branch is intentionally left unmigrated until deploy time.
+
+## Recommenders
+
+Two independent front ends share the same curated catalog:
+
+| Route | UI | API | Engine |
+| --- | --- | --- | --- |
+| `/quiz` → `/quiz/results` | Four steps: love, avoid, occasion/season, budget/audience | `POST /api/quiz/recommendations` | `lib/matching/*` |
+| `/match` | Long-form preference form with performance and longevity | `POST /api/recommendations` | `lib/recommendations/*` |
+
+Both are anonymous and stateless: preferences live in `localStorage`, are
+validated again on the server, and are never logged. The quiz treats avoided
+notes and families as hard exclusions and has no allergy field. The `/match`
+engine supports separate allergy and required-note filters. The two engines are
+deliberately isolated for now; unify them only with a planned contract change
+and matching tests.
 
 ## Catalog data
 

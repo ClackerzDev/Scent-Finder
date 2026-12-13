@@ -20,9 +20,15 @@ import {
   fragranceTags,
   noteAliases,
   noteFamilies,
+  noteFamilyMembers,
   notes,
   tags,
 } from "../db/schema";
+import type {
+  MatchFamily,
+  MatchFragrance,
+  MatchNote,
+} from "../matching/types";
 
 const OCCASION_SET = new Set<string>(
   OCCASIONS.filter((occasion) => occasion !== "All")
@@ -319,4 +325,171 @@ export async function getFragrance(
       .filter((note) => note.isDominant)
       .map((note) => note.name),
   };
+}
+
+/**
+ * The quiz payload. The quiz scores note strength, per-note families, aliases,
+ * and dominant flags, so it needs a richer row than the finder grid DTO.
+ * Cached under the same `catalog` tag as the finder.
+ */
+export async function listMatchCatalog(): Promise<MatchFragrance[]> {
+  "use cache";
+  cacheLife("max");
+  cacheTag(CATALOG_TAG);
+
+  const db = await getDb();
+
+  const rows = await db
+    .select({
+      id: fragrances.id,
+      slug: fragrances.slug,
+      name: fragrances.name,
+      brand: brands.name,
+      concentration: fragrances.concentration,
+      audience: fragrances.audience,
+      pricePhp: fragrances.pricePhp,
+      priceUpdatedAt: fragrances.priceUpdatedAt,
+      season: fragrances.season,
+      longevity: fragrances.longevity,
+      sillage: fragrances.sillage,
+    })
+    .from(fragrances)
+    .innerJoin(brands, eq(fragrances.brandId, brands.id))
+    .where(eq(fragrances.status, "published"))
+    .orderBy(asc(fragrances.id));
+
+  if (rows.length === 0) return [];
+
+  const ids = rows.map((row) => row.id);
+
+  const [familyRows, noteRows, tagRows, noteFamilyRows, aliasRows] =
+    await Promise.all([
+      db
+        .select({
+          fragranceId: fragranceFamilies.fragranceId,
+          name: noteFamilies.name,
+          weight: fragranceFamilies.weight,
+        })
+        .from(fragranceFamilies)
+        .innerJoin(noteFamilies, eq(fragranceFamilies.familyId, noteFamilies.id))
+        .where(inArray(fragranceFamilies.fragranceId, ids))
+        .orderBy(desc(fragranceFamilies.weight), asc(noteFamilies.sortOrder)),
+      db
+        .select({
+          fragranceId: fragranceNotes.fragranceId,
+          noteId: fragranceNotes.noteId,
+          slug: notes.slug,
+          name: notes.name,
+          layer: fragranceNotes.layer,
+          strength: fragranceNotes.strength,
+          isDominant: fragranceNotes.isDominant,
+        })
+        .from(fragranceNotes)
+        .innerJoin(notes, eq(fragranceNotes.noteId, notes.id))
+        .where(inArray(fragranceNotes.fragranceId, ids))
+        .orderBy(desc(fragranceNotes.strength), asc(notes.name)),
+      db
+        .select({
+          fragranceId: fragranceTags.fragranceId,
+          name: tags.name,
+        })
+        .from(fragranceTags)
+        .innerJoin(tags, eq(fragranceTags.tagId, tags.id))
+        .where(
+          and(
+            inArray(fragranceTags.fragranceId, ids),
+            eq(tags.kind, "occasion")
+          )
+        )
+        .orderBy(asc(fragranceTags.sortOrder)),
+      db
+        .select({
+          noteId: noteFamilyMembers.noteId,
+          name: noteFamilies.name,
+        })
+        .from(noteFamilyMembers)
+        .innerJoin(
+          noteFamilies,
+          eq(noteFamilyMembers.familyId, noteFamilies.id)
+        )
+        .orderBy(asc(noteFamilies.sortOrder)),
+      db
+        .select({ noteId: noteAliases.noteId, alias: noteAliases.alias })
+        .from(noteAliases)
+        .orderBy(asc(noteAliases.alias)),
+    ]);
+
+  const familiesByFragrance = new Map<number, MatchFamily[]>();
+  for (const row of familyRows) {
+    if (!FAMILY_SET.has(row.name)) continue;
+    const list = familiesByFragrance.get(row.fragranceId) ?? [];
+    list.push({ name: row.name as NoteFamily, weight: row.weight });
+    familiesByFragrance.set(row.fragranceId, list);
+  }
+
+  const familiesByNoteId = new Map<number, NoteFamily[]>();
+  for (const row of noteFamilyRows) {
+    if (!FAMILY_SET.has(row.name)) continue;
+    const list = familiesByNoteId.get(row.noteId) ?? [];
+    list.push(row.name as NoteFamily);
+    familiesByNoteId.set(row.noteId, list);
+  }
+
+  const aliasesByNoteId = new Map<number, string[]>();
+  for (const row of aliasRows) {
+    const list = aliasesByNoteId.get(row.noteId) ?? [];
+    list.push(row.alias);
+    aliasesByNoteId.set(row.noteId, list);
+  }
+
+  const notesByFragrance = new Map<number, MatchNote[]>();
+  const seenNotesByFragrance = new Map<number, Map<string, MatchNote>>();
+
+  for (const row of noteRows) {
+    const seen = seenNotesByFragrance.get(row.fragranceId) ?? new Map();
+    const note: MatchNote = {
+      slug: row.slug,
+      name: row.name,
+      layer: row.layer as NoteLayer,
+      strength: row.strength,
+      isDominant: row.isDominant,
+      families: familiesByNoteId.get(row.noteId) ?? [],
+      aliases: aliasesByNoteId.get(row.noteId) ?? [],
+    };
+
+    const existing = seen.get(row.slug);
+    if (!existing || note.strength > existing.strength) {
+      seen.set(row.slug, note);
+      const list = notesByFragrance.get(row.fragranceId) ?? [];
+      const index = list.findIndex((item) => item.slug === row.slug);
+      if (index === -1) list.push(note);
+      else list[index] = note;
+      notesByFragrance.set(row.fragranceId, list);
+    }
+    seenNotesByFragrance.set(row.fragranceId, seen);
+  }
+
+  const tagsByFragrance = new Map<number, string[]>();
+  for (const row of tagRows) {
+    const list = tagsByFragrance.get(row.fragranceId) ?? [];
+    list.push(row.name);
+    tagsByFragrance.set(row.fragranceId, list);
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    brand: row.brand,
+    concentration: row.concentration,
+    audience: row.audience as Audience,
+    pricePhp: row.pricePhp,
+    priceUpdatedAt: row.priceUpdatedAt,
+    season: row.season,
+    longevity: row.longevity,
+    sillage: row.sillage,
+    occasions: toOccasions(tagsByFragrance.get(row.id) ?? []),
+    families: familiesByFragrance.get(row.id) ?? [],
+    notes: notesByFragrance.get(row.id) ?? [],
+  }));
 }
