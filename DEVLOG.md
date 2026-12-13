@@ -1114,6 +1114,86 @@ API route.
 
 ---
 
+### 2026-12-13 — Beginner note cards on the quiz
+
+**Goal:** The first quiz step opened with all 77 catalog notes in a search
+picker, which is overwhelming for someone new to fragrance. Give beginners five
+recognizable directions while keeping the full list available.
+
+**Changed:**
+
+- Added `lib/matching/featured-notes.ts`: pure, client-safe card definitions and
+  selection helpers. No schema, storage, API, or scorer changes.
+- Added `lib/matching/featured-notes.test.ts`: verifies every card member exists
+  in the curated seed and covers none/partial/complete selection, limits,
+  removal, and label collapsing.
+- Reworked step 1 (`What you love`) and step 2 (`What to avoid`) in
+  `app/quiz/quiz-client.tsx`:
+  - five large toggle cards at the top;
+  - one collapsed `Browse all 77 notes` disclosure containing the existing
+    search picker, auto-opened if a saved selection contains a note outside the
+    five cards;
+  - families kept as a secondary row with a plain-language hint;
+  - must-have stars moved into a collapsed `Advanced · must-have filters`
+    disclosure, auto-opened when must-haves are already saved.
+- `app/quiz/results/results-client.tsx` collapses featured members in the
+  results brief, so a Citrus pick shows one `Citrus` pill instead of five notes.
+
+**Card-to-slug mapping (Citrus is a UI group, not a new schema concept):**
+
+| Card | Stored note slugs | Copy |
+| --- | --- | --- |
+| Vanilla | `vanilla` | Warm, sweet, and creamy. |
+| Citrus | `bergamot`, `lemon`, `grapefruit`, `orange`, `mandarin` | Bright and tart. |
+| Rose | `rose` | Soft, velvety floral. |
+| Sandalwood | `sandalwood` | Creamy, dry wood. |
+| Oud | `oud` | Smoky, resinous, and bold. |
+
+**Decisions:**
+
+- Citrus expands to real note slugs instead of adding a note-group field. The
+  preferences contract stays v1, existing saved answers stay valid, and each
+  citrus note still scores individually.
+- Selecting a card toggles the whole group. A partially selected group (picked
+  through Browse all) shows an `n/5` state; clicking the card adds the rest, and
+  the single chip removes the whole group.
+- Selecting a featured group in love clears those notes from avoid, and the
+  reverse, matching the existing per-note mutual exclusion.
+- Must-haves stay per note and per family. A must-have on a UI group would need
+  new semantics, so it is deliberately not invented.
+- Coverage caveat: Rose appears in 3 of 25 scents and Oud in 2, so those cards
+  alone return short lists. The Floral and Oud family chips remain the way to
+  broaden. This is intentional and visible, not hidden coupling.
+
+**Verification:**
+
+- `npm run lint` passes with no warnings.
+- `npm run typecheck` passes.
+- `npm test` passes: 9 files, 78 tests (69 existing + 9 new).
+- `npm run build` passes: 36 pages, `/quiz` static.
+- Browser pass at desktop width with a fresh storage state:
+  - exactly five cards render, and the 77-note picker is collapsed by default;
+  - Citrus adds five slugs and shows one `Citrus` chip; clicking the chip clears
+    all five; removing Lemon through Browse all shows `4/5`, and clicking the
+    card adds it back;
+  - an out-of-set saved note (Iris) still renders as a chip and auto-opens both
+    Browse all and the must-have picker;
+  - avoiding the Oud card shows one `Remove Oud` chip and results report
+    `0 families + 1 note avoided`;
+  - completing the quiz with Citrus loved and Oud avoided returns 20 of 25
+    eligible, top 10, and a brief with one `CITRUS` pill;
+  - no console errors.
+- Restarted `next dev` after the production build.
+
+**Known issues / follow-ups:**
+
+- The avoid step's signals are hard filters, so avoiding the Citrus card removes
+  any scent that lists any citrus note. That is the intended avoid semantic.
+- `/quiz` and `/match` still use separate scoring engines; unchanged by this
+  entry.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:

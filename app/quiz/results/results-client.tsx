@@ -7,6 +7,7 @@ import { formatPrice } from "@/lib/config";
 import {
   clearPreferences,
 } from "@/lib/matching/storage";
+import { collapseFeaturedNoteLabels } from "@/lib/matching/featured-notes";
 import { useStoredPreferences } from "@/lib/matching/use-preferences";
 import type {
   Recommendation,
@@ -54,8 +55,8 @@ function SummaryPills({ summary }: { summary: RecommendationSummary }) {
       label: family,
       tone: "love" as const,
     })),
-    ...summary.lovedNotes.map((note) => ({
-      label: note.name,
+    ...collapseFeaturedNoteLabels(summary.lovedNotes).map((note) => ({
+      label: note.label,
       tone: "love" as const,
     })),
     ...summary.mustHaveFamilies.map((family) => ({

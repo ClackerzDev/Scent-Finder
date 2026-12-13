@@ -21,6 +21,16 @@ import {
   savePreferences,
 } from "@/lib/matching/storage";
 import { useStoredPreferences } from "@/lib/matching/use-preferences";
+import {
+  addFeaturedSelection,
+  canAddFeaturedSelection,
+  collapseFeaturedNoteLabels,
+  featuredSelectionState,
+  hasNonFeaturedSelection,
+  removeFeaturedSelection,
+  resolveFeaturedNotes,
+  type ResolvedFeaturedNote,
+} from "@/lib/matching/featured-notes";
 import type {
   QuizNoteOption,
   QuizOptions,
@@ -32,6 +42,9 @@ const AUDIENCE_LABELS: Record<AudiencePreference, string> = {
   feminine: "Feminine",
   unisex: "Unisex",
 };
+
+const FAMILY_HINT =
+  "Fresh: citrus, green, clean · Warm/Sweet: vanilla, amber, spice · Floral: flowers · Woody/Musky: wood, skin, resin · Oud: smoky, resinous.";
 
 function CheckIcon() {
   return (
@@ -152,16 +165,110 @@ function FamilyChips({
   );
 }
 
+function FeaturedNoteCards({
+  cards,
+  selected,
+  tone,
+  maxSelected,
+  onToggle,
+}: {
+  cards: readonly ResolvedFeaturedNote<QuizNoteOption>[];
+  selected: readonly string[];
+  tone: "love" | "avoid";
+  maxSelected: number;
+  onToggle: (card: ResolvedFeaturedNote<QuizNoteOption>) => void;
+}) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {cards.map((card) => {
+        const { state, selectedCount, totalCount } = featuredSelectionState(
+          card,
+          selected
+        );
+        const complete = state === "complete";
+        const active = state !== "none";
+        const disabled =
+          !complete &&
+          !canAddFeaturedSelection(card, selected, maxSelected);
+
+        const activeClass =
+          tone === "love"
+            ? "border-champagne/60 bg-champagne/[0.08]"
+            : "border-bone/45 bg-bone/[0.07]";
+
+        return (
+          <button
+            key={card.key}
+            type="button"
+            aria-pressed={active}
+            disabled={disabled}
+            onClick={() => onToggle(card)}
+            className={`rounded-2xl border p-4 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne disabled:cursor-not-allowed disabled:opacity-40 ${
+              active
+                ? activeClass
+                : "border-white/10 bg-white/[0.02] hover:border-white/30"
+            }`}
+          >
+            <span className="flex items-start justify-between gap-4">
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-bone">
+                  {card.label}
+                </span>
+                <span className="mt-1 block text-[11px] leading-relaxed text-bone/50">
+                  {card.description}
+                </span>
+              </span>
+              <span
+                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[5px] border text-[9px] font-semibold transition ${
+                  complete
+                    ? "border-champagne bg-champagne text-ink"
+                    : state === "partial"
+                      ? "border-champagne/70 text-champagne"
+                      : "border-white/25 text-transparent"
+                }`}
+              >
+                {complete ? (
+                  <CheckIcon />
+                ) : state === "partial" ? (
+                  `${selectedCount}/${totalCount}`
+                ) : (
+                  " "
+                )}
+              </span>
+            </span>
+
+            {totalCount > 1 ? (
+              <span className="mt-3 block text-[9px] uppercase tracking-[0.14em] text-bone/35">
+                {card.notes.map((note) => note.name).join(" · ")}
+              </span>
+            ) : null}
+
+            {state === "partial" ? (
+              <span className="mt-2 block text-[10px] text-champagne/80">
+                {selectedCount} of {totalCount} selected · click to add the rest
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function SelectedNoteChips({
   slugs,
   noteBySlug,
+  cards,
   tone,
   onRemove,
+  onRemoveGroup,
 }: {
   slugs: readonly string[];
   noteBySlug: Map<string, QuizNoteOption>;
+  cards: readonly ResolvedFeaturedNote<QuizNoteOption>[];
   tone: "love" | "avoid";
   onRemove: (slug: string) => void;
+  onRemoveGroup: (card: ResolvedFeaturedNote<QuizNoteOption>) => void;
 }) {
   if (slugs.length === 0) return null;
 
@@ -170,9 +277,47 @@ function SelectedNoteChips({
       ? "border-champagne/40 bg-champagne/10 text-bone"
       : "border-bone/30 bg-bone/[0.08] text-bone";
 
+  const featured = cards.flatMap((card) => {
+    const { selectedCount, totalCount } = featuredSelectionState(card, slugs);
+    if (selectedCount === 0) return [];
+    return [{ card, selectedCount, totalCount }];
+  });
+
+  const featuredSlugs = new Set(cards.flatMap((card) => card.memberSlugs));
+  const otherSlugs = slugs.filter((slug) => !featuredSlugs.has(slug));
+
   return (
     <div className="mt-4 flex flex-wrap gap-2">
-      {slugs.map((slug) => {
+      {featured.map(({ card, selectedCount, totalCount }) => {
+        const partial = selectedCount < totalCount;
+        return (
+          <span
+            key={card.key}
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs ${activeClass}`}
+          >
+            {card.label}
+            {partial ? (
+              <span className="text-bone/50">
+                {selectedCount}/{totalCount}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => onRemoveGroup(card)}
+              aria-label={`Remove ${card.label}${
+                partial
+                  ? ` (${selectedCount} of ${totalCount} selected)`
+                  : ""
+              }`}
+              className="flex h-5 w-5 items-center justify-center rounded-full text-bone/60 transition hover:bg-white/10 hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne"
+            >
+              <CloseIcon />
+            </button>
+          </span>
+        );
+      })}
+
+      {otherSlugs.map((slug) => {
         const name = noteBySlug.get(slug)?.name ?? slug;
         return (
           <span
@@ -518,13 +663,30 @@ function QuizForm({
   const [error, setError] = useState<string | null>(null);
   const [loveQuery, setLoveQuery] = useState("");
   const [avoidQuery, setAvoidQuery] = useState("");
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const lastStep = useRef(step);
 
   const noteBySlug = useMemo(
     () => new Map(options.notes.map((note) => [note.slug, note])),
     [options.notes]
   );
+
+  const featuredCards = useMemo(
+    () => resolveFeaturedNotes(options.notes),
+    [options.notes]
+  );
+
+  const [showAllLove, setShowAllLove] = useState(() =>
+    hasNonFeaturedSelection(featuredCards, initialPreferences.lovedNotes)
+  );
+  const [showAllAvoid, setShowAllAvoid] = useState(() =>
+    hasNonFeaturedSelection(featuredCards, initialPreferences.avoidedNotes)
+  );
+  const [showAdvanced, setShowAdvanced] = useState(
+    initialPreferences.mustHaveFamilies.length +
+      initialPreferences.mustHaveNotes.length >
+      0
+  );
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const lastStep = useRef(step);
 
   useEffect(() => {
     if (lastStep.current === step) return;
@@ -623,6 +785,101 @@ function QuizForm({
     });
   };
 
+  const toggleLovedFeatured = (
+    card: ResolvedFeaturedNote<QuizNoteOption>
+  ) => {
+    setPreferences((current) => {
+      const { state } = featuredSelectionState(card, current.lovedNotes);
+
+      if (state === "complete") {
+        const next = removeFeaturedSelection(card, current.lovedNotes);
+        return {
+          ...current,
+          lovedNotes: next,
+          mustHaveNotes: current.mustHaveNotes.filter((slug) =>
+            next.includes(slug)
+          ),
+        };
+      }
+
+      if (
+        !canAddFeaturedSelection(card, current.lovedNotes, MAX_LOVED_NOTES)
+      ) {
+        return current;
+      }
+
+      const next = addFeaturedSelection(card, current.lovedNotes);
+      const members = new Set(card.memberSlugs);
+      return {
+        ...current,
+        lovedNotes: next,
+        avoidedNotes: current.avoidedNotes.filter(
+          (slug) => !members.has(slug)
+        ),
+      };
+    });
+  };
+
+  const removeLovedFeatured = (
+    card: ResolvedFeaturedNote<QuizNoteOption>
+  ) => {
+    setPreferences((current) => {
+      const next = removeFeaturedSelection(card, current.lovedNotes);
+      return {
+        ...current,
+        lovedNotes: next,
+        mustHaveNotes: current.mustHaveNotes.filter((slug) =>
+          next.includes(slug)
+        ),
+      };
+    });
+  };
+
+  const toggleAvoidedFeatured = (
+    card: ResolvedFeaturedNote<QuizNoteOption>
+  ) => {
+    setPreferences((current) => {
+      const { state } = featuredSelectionState(card, current.avoidedNotes);
+
+      if (state === "complete") {
+        return {
+          ...current,
+          avoidedNotes: removeFeaturedSelection(card, current.avoidedNotes),
+        };
+      }
+
+      if (
+        !canAddFeaturedSelection(
+          card,
+          current.avoidedNotes,
+          MAX_AVOIDED_NOTES
+        )
+      ) {
+        return current;
+      }
+
+      const next = addFeaturedSelection(card, current.avoidedNotes);
+      const members = new Set(card.memberSlugs);
+      return {
+        ...current,
+        avoidedNotes: next,
+        lovedNotes: current.lovedNotes.filter((slug) => !members.has(slug)),
+        mustHaveNotes: current.mustHaveNotes.filter(
+          (slug) => !members.has(slug)
+        ),
+      };
+    });
+  };
+
+  const removeAvoidedFeatured = (
+    card: ResolvedFeaturedNote<QuizNoteOption>
+  ) => {
+    setPreferences((current) => ({
+      ...current,
+      avoidedNotes: removeFeaturedSelection(card, current.avoidedNotes),
+    }));
+  };
+
   const toggleMustHaveFamily = (family: NoteFamily) => {
     setPreferences((current) => {
       if (current.mustHaveFamilies.includes(family)) {
@@ -685,6 +942,9 @@ function QuizForm({
     setError(null);
     setLoveQuery("");
     setAvoidQuery("");
+    setShowAllLove(false);
+    setShowAllAvoid(false);
+    setShowAdvanced(false);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -803,14 +1063,43 @@ function QuizForm({
               What you love
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-bone/55">
-              Pick families, specific notes, or both. These are soft signals:
-              they raise a scent in the ranking.
+              New to fragrance? Start with five everyday directions. These are
+              soft signals: they raise a scent in the ranking.
             </p>
 
             <fieldset className="mt-7">
               <legend className="mb-3 text-[10px] uppercase tracking-[0.26em] text-bone/55">
-                Families
+                Everyday notes
               </legend>
+              <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
+                Pick as many as you like. You can choose up to{" "}
+                {MAX_LOVED_NOTES} notes in total.
+              </p>
+              <FeaturedNoteCards
+                cards={featuredCards}
+                selected={preferences.lovedNotes}
+                tone="love"
+                maxSelected={MAX_LOVED_NOTES}
+                onToggle={toggleLovedFeatured}
+              />
+            </fieldset>
+
+            <SelectedNoteChips
+              slugs={preferences.lovedNotes}
+              noteBySlug={noteBySlug}
+              cards={featuredCards}
+              tone="love"
+              onRemove={toggleLovedNote}
+              onRemoveGroup={removeLovedFeatured}
+            />
+
+            <fieldset className="mt-7 border-t border-white/[0.07] pt-6">
+              <legend className="mb-3 text-[10px] uppercase tracking-[0.26em] text-bone/55">
+                Or pick a broader family
+              </legend>
+              <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
+                {FAMILY_HINT}
+              </p>
               <FamilyChips
                 families={options.families}
                 selected={preferences.lovedFamilies}
@@ -820,39 +1109,77 @@ function QuizForm({
             </fieldset>
 
             <div className="mt-7 border-t border-white/[0.07] pt-6">
-              <h3 className="text-[10px] uppercase tracking-[0.26em] text-bone/55">
-                Specific notes
-              </h3>
-              <p className="mt-1 text-[11px] text-bone/45">
-                Optional. Choose up to {MAX_LOVED_NOTES}.
-              </p>
-              <SelectedNoteChips
-                slugs={preferences.lovedNotes}
-                noteBySlug={noteBySlug}
-                tone="love"
-                onRemove={toggleLovedNote}
-              />
-              <div className="mt-4">
-                <NotePicker
-                  notes={options.notes}
-                  selected={preferences.lovedNotes}
-                  tone="love"
-                  query={loveQuery}
-                  onQueryChange={setLoveQuery}
-                  onToggle={toggleLovedNote}
-                  maxSelected={MAX_LOVED_NOTES}
-                  idPrefix="love"
-                />
-              </div>
+              <button
+                type="button"
+                aria-expanded={showAllLove}
+                aria-controls="love-note-panel"
+                onClick={() => setShowAllLove((current) => !current)}
+                className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.22em] text-bone/60 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+              >
+                {showAllLove
+                  ? "Hide the full note list"
+                  : `Browse all ${options.notes.length} notes`}
+                <span aria-hidden className="text-sm leading-none">
+                  {showAllLove ? "\u2212" : "+"}
+                </span>
+              </button>
+
+              {showAllLove ? (
+                <div id="love-note-panel" className="mt-4">
+                  <NotePicker
+                    notes={options.notes}
+                    selected={preferences.lovedNotes}
+                    tone="love"
+                    query={loveQuery}
+                    onQueryChange={setLoveQuery}
+                    onToggle={toggleLovedNote}
+                    maxSelected={MAX_LOVED_NOTES}
+                    idPrefix="love"
+                  />
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] leading-relaxed text-bone/40">
+                  Looking for something specific? Open the full list.
+                </p>
+              )}
             </div>
 
-            <MustHavePicker
-              families={options.families}
-              notes={options.notes}
-              preferences={preferences}
-              onToggleFamily={toggleMustHaveFamily}
-              onToggleNote={toggleMustHaveNote}
-            />
+            <div className="mt-6 border-t border-white/[0.07] pt-6">
+              <button
+                type="button"
+                aria-expanded={showAdvanced}
+                aria-controls="love-advanced-panel"
+                onClick={() => setShowAdvanced((current) => !current)}
+                className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.22em] text-bone/60 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+              >
+                Advanced · must-have filters
+                {mustHaveCount > 0 ? (
+                  <span className="text-champagne">
+                    {mustHaveCount}/{MAX_MUST_HAVE}
+                  </span>
+                ) : null}
+                <span aria-hidden className="text-sm leading-none">
+                  {showAdvanced ? "\u2212" : "+"}
+                </span>
+              </button>
+
+              {showAdvanced ? (
+                <div id="love-advanced-panel">
+                  <MustHavePicker
+                    families={options.families}
+                    notes={options.notes}
+                    preferences={preferences}
+                    onToggleFamily={toggleMustHaveFamily}
+                    onToggleNote={toggleMustHaveNote}
+                  />
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] leading-relaxed text-bone/40">
+                  Optional. Require up to {MAX_MUST_HAVE} loved families or
+                  notes. This is a hard filter.
+                </p>
+              )}
+            </div>
           </section>
         ) : null}
 
@@ -867,16 +1194,43 @@ function QuizForm({
               What to avoid
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-bone/55">
-              These are hard filters. Anything whose curated family profile
-              includes an avoided family, or that lists an avoided note, is
-              removed. This is a preference filter, not an ingredient or allergy
-              check.
+              Pick the directions you dislike. These are hard filters: anything
+              that lists one of those notes is removed. This is a preference
+              filter, not an ingredient or allergy check.
             </p>
 
             <fieldset className="mt-7">
               <legend className="mb-3 text-[10px] uppercase tracking-[0.26em] text-bone/55">
-                Families
+                Everyday notes
               </legend>
+              <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
+                Optional. You can avoid up to {MAX_AVOIDED_NOTES} notes.
+              </p>
+              <FeaturedNoteCards
+                cards={featuredCards}
+                selected={preferences.avoidedNotes}
+                tone="avoid"
+                maxSelected={MAX_AVOIDED_NOTES}
+                onToggle={toggleAvoidedFeatured}
+              />
+            </fieldset>
+
+            <SelectedNoteChips
+              slugs={preferences.avoidedNotes}
+              noteBySlug={noteBySlug}
+              cards={featuredCards}
+              tone="avoid"
+              onRemove={toggleAvoidedNote}
+              onRemoveGroup={removeAvoidedFeatured}
+            />
+
+            <fieldset className="mt-7 border-t border-white/[0.07] pt-6">
+              <legend className="mb-3 text-[10px] uppercase tracking-[0.26em] text-bone/55">
+                Or exclude a broader family
+              </legend>
+              <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
+                {FAMILY_HINT}
+              </p>
               <FamilyChips
                 families={options.families}
                 selected={preferences.avoidedFamilies}
@@ -886,30 +1240,39 @@ function QuizForm({
             </fieldset>
 
             <div className="mt-7 border-t border-white/[0.07] pt-6">
-              <h3 className="text-[10px] uppercase tracking-[0.26em] text-bone/55">
-                Specific notes
-              </h3>
-              <p className="mt-1 text-[11px] text-bone/45">
-                Optional. Choose up to {MAX_AVOIDED_NOTES}.
-              </p>
-              <SelectedNoteChips
-                slugs={preferences.avoidedNotes}
-                noteBySlug={noteBySlug}
-                tone="avoid"
-                onRemove={toggleAvoidedNote}
-              />
-              <div className="mt-4">
-                <NotePicker
-                  notes={options.notes}
-                  selected={preferences.avoidedNotes}
-                  tone="avoid"
-                  query={avoidQuery}
-                  onQueryChange={setAvoidQuery}
-                  onToggle={toggleAvoidedNote}
-                  maxSelected={MAX_AVOIDED_NOTES}
-                  idPrefix="avoid"
-                />
-              </div>
+              <button
+                type="button"
+                aria-expanded={showAllAvoid}
+                aria-controls="avoid-note-panel"
+                onClick={() => setShowAllAvoid((current) => !current)}
+                className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.22em] text-bone/60 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+              >
+                {showAllAvoid
+                  ? "Hide the full note list"
+                  : `Browse all ${options.notes.length} notes`}
+                <span aria-hidden className="text-sm leading-none">
+                  {showAllAvoid ? "\u2212" : "+"}
+                </span>
+              </button>
+
+              {showAllAvoid ? (
+                <div id="avoid-note-panel" className="mt-4">
+                  <NotePicker
+                    notes={options.notes}
+                    selected={preferences.avoidedNotes}
+                    tone="avoid"
+                    query={avoidQuery}
+                    onQueryChange={setAvoidQuery}
+                    onToggle={toggleAvoidedNote}
+                    maxSelected={MAX_AVOIDED_NOTES}
+                    idPrefix="avoid"
+                  />
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] leading-relaxed text-bone/40">
+                  Looking for something specific? Open the full list.
+                </p>
+              )}
             </div>
           </section>
         ) : null}
@@ -1115,9 +1478,12 @@ function QuizForm({
                   <dd className="mt-0.5 text-bone/75">
                     {[
                       ...preferences.lovedFamilies,
-                      ...preferences.lovedNotes.map(
-                        (slug) => noteBySlug.get(slug)?.name ?? slug
-                      ),
+                      ...collapseFeaturedNoteLabels(
+                        preferences.lovedNotes.map((slug) => ({
+                          slug,
+                          name: noteBySlug.get(slug)?.name ?? slug,
+                        }))
+                      ).map((note) => note.label),
                     ].join(" · ") || "Nothing selected yet"}
                   </dd>
                 </div>
