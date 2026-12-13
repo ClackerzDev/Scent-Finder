@@ -1272,6 +1272,8 @@ one saved-answer shape.
   ranked matches with reasons and exclusion counts.
 - `npm start` still refuses to serve the dynamic API without `DATABASE_URL`, by
   design; runtime checks used `next dev` with in-memory PGlite.
+- Pushed as `f860dd3` to `main`; GitHub Actions run `49119047427` passed (lint,
+  typecheck, test, build).
 
 **Known issues / follow-ups:**
 
@@ -1307,17 +1309,15 @@ Definition of done for Phase 1 (met locally):
 
 Phase 2 follow-through:
 
-1. Confirm the GitHub Actions run on the consolidation commit passes (lint,
-   typecheck, test, build). The workflow needs no production secrets.
-2. Review the `/match` copy, scoring weights, and the 20%/99% display choices
+1. Review the `/match` copy, scoring weights, and the 20%/99% display choices
    with the owner before recommending anything publicly.
-3. Run a visual browser pass on `/match` at mobile and desktop widths, including
+2. Run a visual browser pass on `/match` at mobile and desktop widths, including
    localStorage restore, empty results, and the allergy warning.
-4. Delete the obsolete `backup-local-quiz` branch and the personal
+3. Delete the obsolete `backup-local-quiz` branch and the personal
    `dev-skurgee-phase2` branch once the shared `dev` branch is confirmed healthy.
-5. At deploy time, migrate and seed the Neon `production` branch, then verify
+4. At deploy time, migrate and seed the Neon `production` branch, then verify
    the live catalog and `/api/recommendations`.
-6. Add a nonce-based CSP and a shared rate-limit store before the endpoint is
+5. Add a nonce-based CSP and a shared rate-limit store before the endpoint is
    public (Phase 5).
 
 Phase 3 (accounts and saved preferences):
