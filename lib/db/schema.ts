@@ -21,7 +21,7 @@ import {
  * profile is curated per fragrance (`fragranceFamilies`) instead of being summed
  * from note-level families. With five broad families a single note often belongs
  * to two of them, and summing overstates breadth (Oud Wood would read as Fresh
- * because of cardamom). The note-level map still exists for quiz scoring.
+ * because of cardamom). The note-level map still exists for note-level scoring.
  */
 
 export const noteLayerEnum = pgEnum("note_layer", ["top", "heart", "base"]);

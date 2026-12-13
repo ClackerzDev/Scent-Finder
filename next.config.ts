@@ -46,6 +46,24 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  /**
+   * `/quiz` and `/match` were two separate recommenders. They are now one flow,
+   * so the old quiz URLs keep working for bookmarks and external links.
+   */
+  async redirects() {
+    return [
+      {
+        source: "/quiz",
+        destination: "/match",
+        permanent: false,
+      },
+      {
+        source: "/quiz/:path*",
+        destination: "/match",
+        permanent: false,
+      },
+    ];
+  },
   async headers() {
     return [
       {

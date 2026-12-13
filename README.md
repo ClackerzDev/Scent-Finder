@@ -5,10 +5,10 @@ blind-buying: notes they love or avoid, occasions, seasons, performance, and
 budget.
 
 The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
-finder and detail pages through a server-only data access layer. Two
-recommenders sit on top of it: a four-step quiz at `/quiz` and a longer
-preference form at `/match`. Accounts and feedback are planned in `DEVLOG.md`,
-which is the project's working memory and handoff document.
+finder and detail pages through a server-only data access layer. One recommender
+sits on top of it: a four-step preference flow at `/match`. Accounts and
+feedback are planned in `DEVLOG.md`, which is the project's working memory and
+handoff document.
 
 ## Stack
 
@@ -70,21 +70,24 @@ npm run db:seed             # migrate + upsert the curated catalog
 `db:migrate` and `db:seed` load `.env.local` through `@next/env`. The default
 `production` branch is intentionally left unmigrated until deploy time.
 
-## Recommenders
+## Recommender
 
-Two independent front ends share the same curated catalog:
+One front end, one engine:
 
 | Route | UI | API | Engine |
 | --- | --- | --- | --- |
-| `/quiz` → `/quiz/results` | Four steps: love, avoid, occasion/season, budget/audience | `POST /api/quiz/recommendations` | `lib/matching/*` |
-| `/match` | Long-form preference form with performance and longevity | `POST /api/recommendations` | `lib/recommendations/*` |
+| `/match` | Four steps: love, avoid/allergy, occasion/season, budget/audience | `POST /api/recommendations` | `lib/recommendations/*` |
 
-Both are anonymous and stateless: preferences live in `localStorage`, are
-validated again on the server, and are never logged. The quiz treats avoided
-notes and families as hard exclusions and has no allergy field. The `/match`
-engine supports separate allergy and required-note filters. The two engines are
-deliberately isolated for now; unify them only with a planned contract change
-and matching tests.
+`/quiz` and `/quiz/*` now redirect to `/match` (307). `/finder` remains the
+catalog browser.
+
+The flow is anonymous and stateless: preferences live under one versioned
+`localStorage` key, are validated again on the server, and are never logged.
+Desired notes shape the ranking, dislikes lower a score, and allergy notes,
+must-includes, budget, and (opt-in) strict audience are hard filters. The
+scorer is `rules-v1`, and every result explains itself. Allergy filters only
+remove fragrances whose listed notes include a selected note; note lists are
+often incomplete, so a match is never a guarantee of safety.
 
 ## Catalog data
 

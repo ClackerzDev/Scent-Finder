@@ -2,7 +2,7 @@ import { z } from "zod";
 import { NOTE_FAMILIES, OCCASIONS } from "../catalog/types";
 
 /**
- * Preference validation shared by the API and the quiz.
+ * Preference validation shared by the API and the match flow.
  *
  * The API is the authority: it validates the same schema and then checks that
  * every note slug exists in the published catalog. The client uses the base

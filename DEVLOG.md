@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
 **Last updated:** 2026-12-13  
-**Status:** Phase 2 is live on `main` with both recommenders: the four-step `/quiz` (restored from `backup-local-quiz`) and the long-form `/match`. They use isolated engines and endpoints. Shared Neon `dev` is migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
+**Status:** Phase 2 consolidation is complete on `main`: one four-step `/match` flow on the canonical `lib/recommendations/*` engine. `/quiz` and `/quiz/*` redirect to `/match`; the duplicate quiz engine, API, and results route are removed. Shared Neon `dev` is migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -53,7 +53,7 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
 | Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
 | Auth | None yet |
-| Tests | Vitest 4 — 40 tests across 6 files: currency, seed integrity, PGlite migration/seed, runtime guard, quiz input validation, scorer |
+| Tests | Vitest 4 — 70 tests across 10 files: currency, seed integrity, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer |
 | CI | GitHub Actions: lint, typecheck, test, build on pushes to `main` and every PR |
 | Package manager | npm (`package-lock.json`) |
 
@@ -63,8 +63,9 @@ The app ranks perfumes against those preferences, explains why each match was ch
 |---|---|
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Server page loads the cached catalog; client component filters and sorts it |
-| `/match` | Three-step preference quiz; restores versioned `localStorage` answers and renders ranked, explained matches |
-| `/api/recommendations` | `POST` only; Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
+| `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page |
+| `/quiz`, `/quiz/*` | 307 redirect to `/match` (`next.config.ts`), preserving bookmarks and old links |
+| `/api/recommendations` | `POST` only; origin check, rate limit, 8 KB cap, Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
 | `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
@@ -121,9 +122,9 @@ whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
   time.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
-- No auth, sessions, or accounts yet; the quiz is anonymous and localStorage-only
+- No auth, sessions, or accounts yet; the match flow is anonymous and localStorage-only
 - No Server Actions yet; the only API route is `POST /api/recommendations`
-- No rate limiting on the recommendation endpoint yet (Phase 5)
+- Rate limiting is in-memory per process (60 requests/minute per client key), so it is a basic abuse guard, not a distributed quota (Phase 5)
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder still filters the whole catalog in the browser (25 rows); planned to move
   to server-side search/filter when the catalog grows
@@ -1194,6 +1195,96 @@ recognizable directions while keeping the full list available.
 
 ---
 
+### 2026-12-13 — One recommender: `/match` on `rules-v1`
+
+**Goal:** Remove the divergence flagged in the previous entry. Keep the
+beginner-friendly four-step UI, but run it on the canonical
+`lib/recommendations/*` engine, with one preference contract, one endpoint, and
+one saved-answer shape.
+
+**Changed:**
+
+- Rewrote `app/match/match-client.tsx` as the four-step flow, with results
+  rendered in-page:
+  - step 1: five everyday note cards plus families, a searchable full note list,
+    and an optional must-include picker;
+  - step 2: a dislike/allergy toggle with separate copy and an allergy warning;
+  - step 3: occasions, season, and an advanced longevity/sillage disclosure;
+  - step 4: catalog-derived budget slider, audience, opt-in strict audience, and
+    a live summary of the brief.
+- `app/match/page.tsx` now loads the same options as before plus note aliases and
+  `priceMin`/`priceMax`, so search matches aliases such as `Vanille` and the
+  budget control reflects real prices.
+- Added client persistence under one key,
+  `scent-match.match-preferences.v2`:
+  - `lib/recommendations/storage.ts` — envelope read/write/clear, corrupt values
+    removed;
+  - `lib/recommendations/use-preferences.ts` — `useSyncExternalStore` hook with
+    a server snapshot, a cached client snapshot, and cross-tab `storage` sync;
+  - `lib/recommendations/migrate.ts` — best-effort migration from
+    `scent-match.match-preferences.v1` and the old quiz key
+    `scent-match.preferences.v1`; legacy quiz dislikes become soft
+    `avoidNotes`, must-haves become `requiredNotes`, and old family-level
+    exclusions are dropped;
+  - `lib/recommendations/sanitize.ts` — reconciles a saved brief with the live
+    catalog before it reaches the form.
+- Hardened `POST /api/recommendations`:
+  - same-origin check → 403 (requests without `Origin`, such as curl, still work);
+  - 60 requests/minute per client key with `Retry-After` → 429;
+  - streaming body read capped at 8 KB → 413, plus `Content-Length` pre-check;
+  - `Content-Type` must be JSON → 415;
+  - malformed JSON / schema failures → 400; unknown note slugs → 422.
+- Removed the duplicate stack: `app/quiz/results/*`,
+  `app/api/quiz/recommendations/route.ts`, `app/quiz/quiz-client.tsx`, and
+  `lib/matching/*` (including `listMatchCatalog`). `lib/matching/featured-notes*`
+  moved to `lib/recommendations/`.
+- `/quiz` and `/quiz/*` now 307-redirect to `/match` from `next.config.ts`,
+  which is more reliable than a statically rendered `redirect()` page under
+  Cache Components.
+- Removed Quiz links from the header, footer, and landing page.
+
+**Decisions:**
+
+- `requiredNotes` is its own bucket in the canonical schema, disjoint from loved,
+  liked, avoided, and allergy notes. Un-starring a must-include returns it to
+  the loved set when there is room; the old quiz treated must-haves as a subset
+  of loved notes.
+- Budget remains a hard maximum. Restored saves are only clamped down to the
+  catalog ceiling, never raised to the catalog minimum.
+- Allergies are hard exclusions everywhere; dislikes are a soft penalty. The
+  results footer and step 2 both state that note lists can be incomplete and a
+  match is never a guarantee of safety.
+- Results stay on `/match`; the canonical 12-result, 20% relevance floor, and
+  99% display cap are unchanged.
+- Saving to `localStorage` is best-effort; if the browser blocks it, matching
+  still works for the current visit.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (70/70 across ten files),
+  and `npm run build` pass. The route table no longer contains `/quiz`.
+- Dev-server matrix: `/quiz` and `/quiz/results` → 307 `/match`; valid POST → 200;
+  allergy-only request → 200 with exclusion counts; GET → 405; `text/plain` → 415;
+  malformed JSON and schema errors → 400; unknown slug → 422; cross-origin → 403;
+  9 KB body → 413 (even without `Content-Length`); repeated requests → 429 with
+  `Retry-After`.
+- Ranking sanity check: vanilla + Warm/Sweet + warm season + ₱20,000 returns
+  ranked matches with reasons and exclusion counts.
+- `npm start` still refuses to serve the dynamic API without `DATABASE_URL`, by
+  design; runtime checks used `next dev` with in-memory PGlite.
+
+**Known issues / follow-ups:**
+
+- A full desktop/mobile interaction pass is still recommended. The automated
+  pass exercised the API and rendered HTML, not real pointer/touch interaction.
+- The in-memory rate limiter is per process; a multi-instance deploy needs a
+  shared store (Phase 5).
+- Production Neon branch is still unmigrated/unseeded until deploy.
+- The `backup-local-quiz` branch and its `lib/matching/*` engine are now
+  obsolete; delete the branch once this merge is pushed and verified.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -1216,17 +1307,29 @@ Definition of done for Phase 1 (met locally):
 
 Phase 2 follow-through:
 
-1. Review the quiz copy, scoring weights, and the 20%/99% display choices with
-   the owner before recommending anything publicly.
-2. Run a visual browser pass on `/match` at mobile and desktop widths, including
+1. Confirm the GitHub Actions run on the consolidation commit passes (lint,
+   typecheck, test, build). The workflow needs no production secrets.
+2. Review the `/match` copy, scoring weights, and the 20%/99% display choices
+   with the owner before recommending anything publicly.
+3. Run a visual browser pass on `/match` at mobile and desktop widths, including
    localStorage restore, empty results, and the allergy warning.
-3. Confirm the GitHub Actions run on `main` passes (lint, typecheck, test,
-   build). The workflow needs no production secrets.
-4. Delete the personal branch `dev-skurgee-phase2` once the shared `dev` branch
-   is confirmed healthy.
+4. Delete the obsolete `backup-local-quiz` branch and the personal
+   `dev-skurgee-phase2` branch once the shared `dev` branch is confirmed healthy.
 5. At deploy time, migrate and seed the Neon `production` branch, then verify
    the live catalog and `/api/recommendations`.
-6. Add rate limiting and a CSP before the endpoint is public (Phase 5).
+6. Add a nonce-based CSP and a shared rate-limit store before the endpoint is
+   public (Phase 5).
+
+Phase 3 (accounts and saved preferences):
+
+1. Add Better Auth backed by the same Neon database, developed on a personal
+   branch and applied once to shared `dev` after review.
+2. Keep anonymous matching stateless. Save preferences and feedback only for
+   signed-in users, behind an explicit user action.
+3. Reuse the canonical preference contract for saved briefs; do not create a
+   second storage shape.
+4. Keep auth secrets server-only and add a production callback URL before
+   enabling sign-in.
 
 ---
 

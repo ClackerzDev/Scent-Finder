@@ -19,7 +19,7 @@ import type {
  *   audience are hard filters applied before any scoring.
  * - Every score is a weighted average over the dimensions the user actually
  *   answered. Unanswered dimensions are omitted rather than scored as zero, so a
- *   short quiz is not punished for what it did not ask.
+ *   short questionnaire is not punished for what it did not ask.
  * - All input is already validated. This module is pure, synchronous, and has no
  *   database or framework imports, which keeps it easy to test and reason about.
  *

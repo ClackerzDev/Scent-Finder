@@ -13,7 +13,7 @@ import {
 
 const catalogNotes = seedCatalog.notes;
 
-describe("featured quiz notes", () => {
+describe("featured note cards", () => {
   it("references only note slugs that exist in the curated seed", () => {
     const known = new Set(catalogNotes.map((note) => note.slug));
 

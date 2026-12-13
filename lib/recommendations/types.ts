@@ -1,5 +1,5 @@
 /**
- * Recommendation types shared by the API, the scorer, and the quiz UI.
+ * Recommendation types shared by the API, the scorer, and the match UI.
  *
  * This module is dependency-free (no database, no `server-only`, no Node APIs).
  * The client imports the response and preference types; the server imports the
@@ -87,6 +87,8 @@ export interface RecommendationOptionNote {
   slug: string;
   name: string;
   families: NoteFamily[];
+  /** Search aliases from `note_aliases`, e.g. "Vanille" for Vanilla. */
+  aliases: string[];
 }
 
 export interface RecommendationOptions {
@@ -94,6 +96,9 @@ export interface RecommendationOptions {
   families: NoteFamily[];
   occasions: Occasion[];
   fragranceCount: number;
+  /** Lowest and highest published bottle price, used by the budget control. */
+  priceMin: number;
+  priceMax: number;
 }
 
 export type NoteMatchKind = "love" | "like" | "required";

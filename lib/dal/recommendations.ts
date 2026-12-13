@@ -16,6 +16,7 @@ import {
   fragranceNotes,
   fragrances,
   fragranceTags,
+  noteAliases,
   noteFamilies,
   noteFamilyMembers,
   notes,
@@ -214,7 +215,7 @@ export async function listRecommendationCandidates(): Promise<
 }
 
 /**
- * Quiz choices: only notes that actually appear in a published fragrance, so
+ * Match choices: only notes that actually appear in a published fragrance, so
  * every option is guaranteed to be able to influence a result.
  */
 export async function getRecommendationOptions(): Promise<RecommendationOptions> {
@@ -224,9 +225,9 @@ export async function getRecommendationOptions(): Promise<RecommendationOptions>
 
   const db = await getDb();
 
-  const [fragranceRows, noteRows, familyRows] = await Promise.all([
+  const [fragranceRows, noteRows, familyRows, aliasRows] = await Promise.all([
     db
-      .select({ id: fragrances.id })
+      .select({ id: fragrances.id, pricePhp: fragrances.pricePhp })
       .from(fragrances)
       .where(eq(fragrances.status, "published")),
     db
@@ -260,7 +261,18 @@ export async function getRecommendationOptions(): Promise<RecommendationOptions>
       .select({ name: noteFamilies.name })
       .from(noteFamilies)
       .orderBy(asc(noteFamilies.sortOrder)),
+    db
+      .select({ slug: notes.slug, alias: noteAliases.alias })
+      .from(noteAliases)
+      .innerJoin(notes, eq(noteAliases.noteId, notes.id)),
   ]);
+
+  const aliasesBySlug = new Map<string, Set<string>>();
+  for (const row of aliasRows) {
+    const list = aliasesBySlug.get(row.slug) ?? new Set<string>();
+    list.add(row.alias);
+    aliasesBySlug.set(row.slug, list);
+  }
 
   const bySlug = new Map<string, RecommendationOptionNote>();
   for (const row of noteRows) {
@@ -269,6 +281,7 @@ export async function getRecommendationOptions(): Promise<RecommendationOptions>
       slug: row.slug,
       name: row.name,
       families: [],
+      aliases: [],
     };
     if (!existing.families.includes(row.family)) {
       existing.families.push(row.family);
@@ -276,9 +289,19 @@ export async function getRecommendationOptions(): Promise<RecommendationOptions>
     bySlug.set(row.slug, existing);
   }
 
+  // Notes are only offered when they can affect a published fragrance. Their
+  // aliases are attached afterwards, sorted for a stable payload.
+  for (const note of bySlug.values()) {
+    note.aliases = [...(aliasesBySlug.get(note.slug) ?? [])].sort((a, b) =>
+      a.localeCompare(b)
+    );
+  }
+
   const usedFamilies = familyRows
     .map((row) => row.name)
     .filter(isFamily);
+
+  const prices = fragranceRows.map((row) => row.pricePhp);
 
   return {
     notes: [...bySlug.values()],
@@ -288,5 +311,7 @@ export async function getRecommendationOptions(): Promise<RecommendationOptions>
       (occasion): occasion is Occasion => occasion !== "All"
     ),
     fragranceCount: fragranceRows.length,
+    priceMin: prices.length > 0 ? Math.min(...prices) : 0,
+    priceMax: prices.length > 0 ? Math.max(...prices) : 0,
   };
 }

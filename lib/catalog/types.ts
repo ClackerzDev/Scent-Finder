@@ -17,7 +17,7 @@ export type NoteFamily =
 export type Audience = "masculine" | "feminine" | "unisex";
 
 /**
- * Runtime value lists for the closed vocabularies. The quiz's Zod schemas use
+ * Runtime value lists for the closed vocabularies. The preference Zod schemas use
  * these tuples; the finder and detail pages keep using the plain arrays below.
  */
 export const AUDIENCE_VALUES = [

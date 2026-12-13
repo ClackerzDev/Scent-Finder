@@ -3,9 +3,9 @@ import { getRecommendationOptions } from "@/lib/dal/recommendations";
 import { MatchClient } from "./match-client";
 
 export const metadata: Metadata = {
-  title: "Match",
+  title: "Find your match",
   description:
-    "Answer a short set of preference questions and get ranked, explained fragrance matches from a curated catalog.",
+    "Answer four short questions about the notes, occasions, season, budget, and audience you want. Scent Match ranks the catalog and explains every match.",
 };
 
 export default async function MatchPage() {

@@ -2,11 +2,11 @@
 
 import { useSyncExternalStore } from "react";
 import { loadPreferences, PREFERENCES_STORAGE_KEY } from "./storage";
-import type { Preferences } from "./preferences";
+import type { RecommendationPreferences } from "./types";
 
 /**
- * Read the saved quiz answers without a hydration mismatch or a setState-in-
- * effect cascade.
+ * Read the saved answers without a hydration mismatch or a setState-in-effect
+ * cascade.
  *
  * The server snapshot is `undefined`, meaning "not read yet"; after hydration
  * React swaps in the client snapshot. `null` means the browser has no saved
@@ -15,9 +15,9 @@ import type { Preferences } from "./preferences";
  */
 
 let cachedRaw: string | null | undefined;
-let cachedValue: Preferences | null = null;
+let cachedValue: RecommendationPreferences | null = null;
 
-function getSnapshot(): Preferences | null {
+function getSnapshot(): RecommendationPreferences | null {
   let raw: string | null;
   try {
     raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
@@ -25,10 +25,13 @@ function getSnapshot(): Preferences | null {
     raw = null;
   }
 
-  if (raw === cachedRaw) return cachedValue;
+  if (raw !== cachedRaw) {
+    cachedRaw = raw;
+    // `loadPreferences` also performs the one-time legacy migration, which is
+    // why this does not simply parse `raw`.
+    cachedValue = loadPreferences();
+  }
 
-  cachedRaw = raw;
-  cachedValue = raw === null ? null : loadPreferences();
   return cachedValue;
 }
 
@@ -41,6 +44,9 @@ function subscribe(onStoreChange: () => void): () => void {
   return () => window.removeEventListener("storage", onStoreChange);
 }
 
-export function useStoredPreferences(): Preferences | null | undefined {
+export function useStoredPreferences():
+  | RecommendationPreferences
+  | null
+  | undefined {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

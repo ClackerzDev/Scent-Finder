@@ -1,10 +1,10 @@
 /**
- * Beginner-facing note shortcuts for the quiz.
+ * Beginner-facing note shortcuts for the match flow.
  *
- * The quiz used to open with the full catalog of notes. That is useful for
- * enthusiasts and overwhelming for someone new, so the first screen now offers
- * five everyday directions. Each card maps to real note slugs, which means the
- * preferences schema, storage, API, and scorer are unchanged.
+ * The full catalog of notes is useful for enthusiasts and overwhelming for
+ * someone new, so the first screen opens with five everyday directions. Each
+ * card maps to real note slugs, which means the preferences schema, storage,
+ * API, and scorer are unchanged.
  *
  * "Citrus" is a UI group: it expands to every citrus note in the curated
  * catalog. The group is collapsed back into one chip in the selected list and
