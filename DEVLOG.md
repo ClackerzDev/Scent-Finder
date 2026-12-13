@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
-**Last updated:** 2026-12-12  
-**Status:** Phase 2 merged to `main` (`fd35cfe`); shared Neon `dev` migrated to schema `0001`. Production deploy and migration are pending.  
+**Last updated:** 2026-12-13  
+**Status:** Phase 2 `/match` is canonical on `main` (`ea9cc10`); the conflicting local `/quiz` merge was reverted and archived on `backup-local-quiz`. Shared Neon `dev` migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -977,6 +977,71 @@ with an empty preference payload.
 - The temporary personal branch `dev-skurgee-phase2` is no longer needed.
 
 **Next:** Phase 3 — Better Auth, accounts, and saved preferences.
+
+### 2026-12-13 — Recovered from a merge of two divergent Phase 2 branches
+
+**What happened:**
+
+Two independent Phase 2 implementations existed:
+
+| Local `main` (`4110079 Test`) | `origin/main` (`66c7b5c`, tips at `ea9cc10`) |
+| --- | --- |
+| `/quiz` + `/quiz/results` | `/match` |
+| `lib/matching/*` | `lib/recommendations/*` |
+| `preferencesSchema`, 8 KB body cap, in-memory rate limit | `recommendationRequestSchema`, 32 KB body cap |
+| Allergy option removed | Allergy option present in input and scoring |
+| Seed schema stays on display enums | Migration `0001` adds `season_code`, `longevity_level`, `sillage_level` |
+
+Both sides edited the same central files (`app/api/recommendations/route.ts`,
+`app/layout.tsx`, `app/page.tsx`, `lib/catalog/types.ts`,
+`lib/seed/schema.ts`, `DEVLOG.md`), so the merge produced real semantic
+conflicts, not formatting conflicts.
+
+The merge was aborted halfway: the conflicted files were staged with
+`git add` while still containing `<<<<<<<` / `=======` / `>>>>>>>` markers, so
+Git reported "All conflicts fixed but you are still merging". `next dev`,
+`next build`, and `tsc` then failed to parse the files:
+
+```text
+app/api/recommendations/route.ts(1,1): error TS1185: Merge conflict marker encountered.
+app/layout.tsx(69,15): error TS1382: Unexpected token. Did you mean `{'>'}` or `&gt;`?
+lib/catalog/types.ts(13,1): error TS1185: Merge conflict marker encountered.
+```
+
+**Recovery:**
+
+1. Preserved the local quiz work on branch `backup-local-quiz` (`4110079`).
+2. `git merge --abort` to discard the broken index and staged markers.
+3. `git reset --hard origin/main` (`ea9cc10`) so `main` matches GitHub. The
+   `/match` implementation is now the single source of truth.
+4. `npm run db:migrate` and `npm run db:seed` against the Neon `dev` branch;
+   migration `0001` and 25 fragrances / 77 notes / 21 brands applied.
+5. Removed stale `.next` output, then verified.
+
+**Verification after recovery:**
+
+- No conflict markers: `git grep -n -E "^(<<<<<<<|=======|>>>>>>>)"` returns nothing.
+- `npm run lint` passes.
+- `npm run typecheck` passes (fails only against stale `.next/types`; clearing
+  `.next` resolves it).
+- `npm test` passes: 6 files, 40 tests.
+- `npm run build` passes: 33 static pages, `/api/recommendations` dynamic.
+- `/` and `/match` return 200; `POST /api/recommendations` returns 200 with
+  `cache-control: no-store` and ranked results.
+
+**Open questions for the collaborator:**
+
+1. **Allergy conflict:** the previous plan removed the allergy option; the
+   merged `/match` implementation includes `allergyNotes` and an allergy
+   warning. Confirm whether allergy filtering is intentional before shipping,
+   and make sure no copy claims a fragrance is allergen-free.
+2. **Quiz branch:** `backup-local-quiz` still holds the `/quiz` variant
+   (`lib/matching/*`, rate limiting, 8 KB cap). Decide whether to delete it or
+   port specific ideas (notably rate limiting and the smaller body cap) into
+   `/match`.
+3. **Rate limiting:** `/api/recommendations` currently has no rate limit;
+   `lib/security/rate-limit.ts` exists only on `backup-local-quiz`.
+4. **Production:** Neon `production` still needs migration `0001` and a seed.
 
 ---
 
