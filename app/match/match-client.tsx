@@ -1,17 +1,34 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
+import {
+  AUDIENCES,
+  SummaryPills,
+} from "@/components/preference-summary";
 import type { NoteFamily, Occasion } from "@/lib/catalog/types";
 import { formatPrice } from "@/lib/config";
 import {
+  fetchAccountPreferences,
+  putAccountPreferences,
+  type SavedPreferences,
+} from "@/lib/preferences/account";
+import { preferencesEqual } from "@/lib/recommendations/compare";
+import {
   PREFERENCE_LIMITS,
+  recommendationPreferencesSchema,
   recommendationRequestSchema,
 } from "@/lib/recommendations/input";
 import {
   addFeaturedSelection,
   canAddFeaturedSelection,
-  collapseFeaturedNoteLabels,
   featuredSelectionState,
   hasNonFeaturedSelection,
   removeFeaturedSelection,
@@ -26,7 +43,6 @@ import {
   savePreferences,
 } from "@/lib/recommendations/storage";
 import type {
-  AudiencePreference,
   LongevityPreference,
   RecommendationMatch,
   RecommendationOptionNote,
@@ -48,6 +64,30 @@ import { useStoredPreferences } from "@/lib/recommendations/use-preferences";
 
 type View = "quiz" | "results";
 
+type AccountState =
+  | { status: "loading" }
+  | { status: "signed-out" }
+  | { status: "unavailable" }
+  | { status: "signed-in"; email: string; saved: SavedPreferences | null };
+
+interface AccountNotice {
+  tone: "success" | "error";
+  message: string;
+}
+
+function selectionCount(preferences: RecommendationPreferences): number {
+  return (
+    preferences.loveNotes.length +
+    preferences.likeNotes.length +
+    preferences.avoidNotes.length +
+    preferences.requiredNotes.length +
+    preferences.families.length +
+    preferences.avoidFamilies.length +
+    preferences.requiredFamilies.length +
+    preferences.occasions.length
+  );
+}
+
 const NOTE_BUCKETS = [
   "loveNotes",
   "likeNotes",
@@ -61,13 +101,6 @@ const SEASONS: { value: SeasonPreference; label: string }[] = [
   { value: "any", label: "Any season" },
   { value: "warm", label: "Warm weather" },
   { value: "cool", label: "Cool weather" },
-];
-
-const AUDIENCES: { value: AudiencePreference; label: string }[] = [
-  { value: "any", label: "No preference" },
-  { value: "masculine", label: "Masculine" },
-  { value: "feminine", label: "Feminine" },
-  { value: "unisex", label: "Unisex" },
 ];
 
 const LONGEVITIES: { value: LongevityPreference; label: string }[] = [
@@ -85,12 +118,6 @@ const SILLAGES: { value: SillagePreference; label: string }[] = [
 ];
 
 const BUDGET_PRESETS = [3000, 5000, 10000, 20000];
-
-const SEASON_LABEL: Record<SeasonPreference, string> = {
-  any: "Any season",
-  warm: "Warm weather",
-  cool: "Cool weather",
-};
 
 const FAMILY_HINT =
   "Fresh: citrus, green, clean · Warm/Sweet: vanilla, amber, spice · Floral: flowers · Woody/Musky: wood, skin, resin · Oud: smoky, resinous.";
@@ -631,95 +658,189 @@ function PillGroup<T extends string>({
   );
 }
 
-function SummaryPills({
+function AccountBriefPanel({
+  account,
   preferences,
-  noteBySlug,
+  busy,
+  notice,
+  confirmOverwrite,
+  onSave,
+  onConfirmSave,
+  onCancelOverwrite,
+  onLoad,
+  onPersistDraft,
 }: {
+  account: AccountState;
   preferences: RecommendationPreferences;
-  noteBySlug: Map<string, RecommendationOptionNote>;
+  busy: boolean;
+  notice: AccountNotice | null;
+  confirmOverwrite: boolean;
+  onSave: () => void;
+  onConfirmSave: () => void;
+  onCancelOverwrite: () => void;
+  onLoad: () => void;
+  onPersistDraft: () => void;
 }) {
-  const loved = collapseFeaturedNoteLabels(
-    preferences.loveNotes.map((slug) => ({
-      slug,
-      name: noteBySlug.get(slug)?.name ?? slug,
-    }))
-  ).map((note) => note.label);
+  const saved = account.status === "signed-in" ? account.saved : null;
+  const matchesAccount = saved
+    ? preferencesEqual(preferences, saved.preferences)
+    : false;
 
-  const pills: {
-    label: string;
-    tone: "love" | "must" | "avoid" | "meta";
-  }[] = [
-    ...preferences.families.map((family) => ({
-      label: family,
-      tone: "love" as const,
-    })),
-    ...loved.map((label) => ({ label, tone: "love" as const })),
-    ...preferences.requiredFamilies.map((family) => ({
-      label: `Must: ${family}`,
-      tone: "must" as const,
-    })),
-    ...preferences.requiredNotes.map((slug) => ({
-      label: `Must: ${noteBySlug.get(slug)?.name ?? slug}`,
-      tone: "must" as const,
-    })),
-    ...preferences.avoidFamilies.map((family) => ({
-      label: `Avoid: ${family}`,
-      tone: "avoid" as const,
-    })),
-  ];
-
-  if (preferences.occasions.length > 0) {
-    pills.push({ label: preferences.occasions.join(" · "), tone: "meta" });
-  }
-  pills.push({ label: SEASON_LABEL[preferences.season], tone: "meta" });
-  pills.push({
-    label:
-      preferences.budgetPhp === undefined
-        ? "No budget limit"
-        : `Up to ${formatPrice(preferences.budgetPhp)}`,
-    tone: "meta",
-  });
-  pills.push({
-    label:
-      AUDIENCES.find((option) => option.value === preferences.audience)
-        ?.label ?? preferences.audience,
-    tone: "meta",
-  });
-  if (preferences.avoidNotes.length > 0) {
-    pills.push({
-      label: `${preferences.avoidNotes.length} avoid note${
-        preferences.avoidNotes.length === 1 ? "" : "s"
-      }`,
-      tone: "avoid",
-    });
-  }
-
-  const toneClass = (tone: (typeof pills)[number]["tone"]) => {
-    if (tone === "love") {
-      return "border-champagne/30 bg-champagne/10 text-champagne";
-    }
-    if (tone === "must") {
-      return "border-champagne bg-champagne text-ink";
-    }
-    if (tone === "avoid") {
-      return "border-amber-300/35 bg-amber-300/[0.06] text-amber-100/80";
-    }
-    return "border-white/10 bg-white/[0.02] text-bone/60";
-  };
+  const primaryButton =
+    "inline-flex h-9 items-center justify-center rounded-full bg-champagne px-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-ink transition hover:bg-bone focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne disabled:cursor-not-allowed disabled:opacity-40";
+  const secondaryButton =
+    "inline-flex h-9 items-center justify-center rounded-full border border-white/15 px-4 text-[10px] uppercase tracking-[0.18em] text-bone/70 transition hover:border-bone/40 hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne disabled:cursor-not-allowed disabled:opacity-40";
+  const noticeClass = (tone: AccountNotice["tone"]) =>
+    tone === "error"
+      ? "border-red-400/30 bg-red-400/10 text-red-200"
+      : "border-champagne/25 bg-champagne/[0.06] text-bone/75";
 
   return (
-    <div className="flex flex-wrap gap-2">
-      {pills.map((pill, index) => (
-        <span
-          key={`${pill.tone}-${index}`}
-          className={`rounded-full border px-3 py-1 text-[10px] uppercase tracking-[0.12em] ${toneClass(
-            pill.tone
+    <section
+      aria-label="Account and saved brief"
+      className="mt-6 rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-4 md:px-5"
+    >
+      {account.status === "loading" ? (
+        <p role="status" className="text-[11px] text-bone/45">
+          Checking your account…
+        </p>
+      ) : null}
+
+      {account.status === "signed-out" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-xl text-[11px] leading-relaxed text-bone/55">
+            Matching stays anonymous. Sign in if you want to save this brief to
+            an account — nothing is stored on the server unless you choose to
+            save it.
+          </p>
+          <Link
+            href="/account?next=/match"
+            onClick={onPersistDraft}
+            className={secondaryButton}
+          >
+            Sign in to save
+          </Link>
+        </div>
+      ) : null}
+
+      {account.status === "unavailable" ? (
+        <p className="text-[11px] leading-relaxed text-bone/55">
+          Account status is unavailable right now. Matching still works without
+          an account.
+        </p>
+      ) : null}
+
+      {account.status === "signed-in" ? (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <p className="min-w-0 break-words text-[10px] uppercase tracking-[0.18em] text-bone/45">
+              Signed in as{" "}
+              <span className="normal-case tracking-normal text-bone/75">
+                {account.email}
+              </span>
+            </p>
+            <Link
+              href="/account"
+              className="text-[10px] uppercase tracking-[0.18em] text-bone/45 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+            >
+              Manage account
+            </Link>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[11px] leading-relaxed text-bone/55">
+              {account.saved
+                ? matchesAccount
+                  ? "This brief is saved to your account."
+                  : "Your account has a different saved brief."
+                : "Save this brief to your account from this browser."}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              {account.saved && !matchesAccount ? (
+                <button
+                  type="button"
+                  onClick={onLoad}
+                  className={secondaryButton}
+                >
+                  Load account brief
+                </button>
+              ) : null}
+              {account.saved && matchesAccount ? (
+                <span className="inline-flex h-9 items-center rounded-full border border-champagne/35 bg-champagne/10 px-4 text-[10px] uppercase tracking-[0.18em] text-champagne">
+                  Saved to account
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onSave}
+                  disabled={busy}
+                  className={primaryButton}
+                >
+                  {busy ? "Saving…" : "Save to account"}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {confirmOverwrite && account.saved ? (
+            <div className="mt-3 rounded-xl border border-champagne/25 bg-champagne/[0.05] px-4 py-3">
+              <p className="text-[11px] leading-relaxed text-bone/70">
+                Your account already has a different saved brief. Overwrite it
+                with the brief currently in this browser?
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onConfirmSave}
+                  disabled={busy}
+                  className={primaryButton}
+                >
+                  {busy ? "Saving…" : "Overwrite account brief"}
+                </button>
+                <button
+                  type="button"
+                  onClick={onLoad}
+                  disabled={busy}
+                  className={secondaryButton}
+                >
+                  Load account brief instead
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancelOverwrite}
+                  disabled={busy}
+                  className="h-9 px-3 text-[10px] uppercase tracking-[0.18em] text-bone/50 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-champagne disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {notice ? (
+            <p
+              role={notice.tone === "error" ? "alert" : "status"}
+              className={`mt-3 rounded-xl border px-4 py-2.5 text-[11px] leading-relaxed ${noticeClass(
+                notice.tone
+              )}`}
+            >
+              {notice.message}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {account.status === "signed-out" && notice ? (
+        <p
+          role={notice.tone === "error" ? "alert" : "status"}
+          className={`mt-3 rounded-xl border px-4 py-2.5 text-[11px] leading-relaxed ${noticeClass(
+            notice.tone
           )}`}
         >
-          {pill.label}
-        </span>
-      ))}
-    </div>
+          {notice.message}
+        </p>
+      ) : null}
+    </section>
   );
 }
 
@@ -917,9 +1038,31 @@ function MatchForm({
   initialPreferences: RecommendationPreferences;
   restored: boolean;
 }) {
-  const [preferences, setPreferences] =
+  const [preferences, setPreferencesState] =
     useState<RecommendationPreferences>(initialPreferences);
+  const [account, setAccount] = useState<AccountState>({
+    status: "loading",
+  });
+  const [accountNotice, setAccountNotice] = useState<AccountNotice | null>(
+    null
+  );
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [step, setStep] = useState(0);
+
+  /**
+   * Every user edit goes through this wrapper so a previous account notice or
+   * overwrite prompt cannot linger after the brief has changed.
+   */
+  const setPreferences = (
+    updater:
+      | RecommendationPreferences
+      | ((current: RecommendationPreferences) => RecommendationPreferences)
+  ) => {
+    setAccountNotice(null);
+    setConfirmOverwrite(false);
+    setPreferencesState(updater);
+  };
   const [view, setView] = useState<View>("quiz");
   const [result, setResult] = useState<RecommendationResponse | null>(null);
   const [status, setStatus] = useState<"idle" | "loading">("idle");
@@ -974,6 +1117,35 @@ function MatchForm({
     // client render, so reloading the page does not repeat it.
     if (showMigrationNotice) clearAllergyMigrationNotice();
   }, [showMigrationNotice]);
+
+  useEffect(() => {
+    // Reading the account state is optional: anonymous matching works even if
+    // this request fails. Nothing is written to the server from here.
+    const controller = new AbortController();
+    let active = true;
+
+    void fetchAccountPreferences({ signal: controller.signal }).then(
+      (result) => {
+        if (!active) return;
+        if (result.ok) {
+          setAccount({
+            status: "signed-in",
+            email: result.data.user.email,
+            saved: result.data.saved,
+          });
+        } else if (result.code === "unauthorized") {
+          setAccount({ status: "signed-out" });
+        } else if (result.code !== "aborted") {
+          setAccount({ status: "unavailable" });
+        }
+      }
+    );
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, []);
 
   const update = (patch: Partial<RecommendationPreferences>) =>
     setPreferences((current) => ({ ...current, ...patch }));
@@ -1281,6 +1453,150 @@ function MatchForm({
     }
   };
 
+  const loadAccountBrief = () => {
+    if (account.status !== "signed-in" || !account.saved) return;
+
+    const next = sanitizePreferences(account.saved.preferences, options);
+    if (!next) {
+      setAccountNotice({
+        tone: "error",
+        message:
+          "That saved brief could not be read. Try saving it again from Match.",
+      });
+      return;
+    }
+
+    const dropped =
+      selectionCount(account.saved.preferences) > selectionCount(next);
+
+    setPreferences(next);
+    setShowAllLove(hasNonFeaturedSelection(featuredCards, next.loveNotes));
+    setShowAllAvoid(hasNonFeaturedSelection(featuredCards, next.avoidNotes));
+    setShowMustHave(
+      next.requiredNotes.length > 0 || next.requiredFamilies.length > 0
+    );
+    setShowPerformance(next.longevity !== "any" || next.sillage !== "any");
+    setShowRestored(false);
+    // Loading is an explicit choice; mirror it locally so refreshing before
+    // the next edit restores the same brief.
+    const mirrored = savePreferences(next);
+    setAccountNotice({
+      tone: "success",
+      message: dropped
+        ? "Loaded your account brief. Some selections are no longer in the catalog and were left out."
+        : mirrored
+          ? "Loaded your saved account brief into this browser."
+          : "Loaded your account brief for this visit, but your browser blocked local storage so it won't survive a refresh.",
+    });
+
+    if (view === "results") {
+      setView("quiz");
+      setResult(null);
+      setStep(0);
+      setStatus("idle");
+      setError(null);
+      window.scrollTo({ top: 0, behavior: "auto" });
+    }
+  };
+
+  const saveToAccount = async (overwrite: boolean) => {
+    if (account.status !== "signed-in" || accountBusy) return;
+
+    const parsed = recommendationPreferencesSchema.safeParse(preferences);
+    if (!parsed.success) {
+      setConfirmOverwrite(false);
+      setAccountNotice({
+        tone: "error",
+        message:
+          parsed.error.issues[0]?.message ??
+          "Those preferences do not look right.",
+      });
+      return;
+    }
+
+    const current = parsed.data;
+    if (
+      !overwrite &&
+      account.saved &&
+      !preferencesEqual(current, account.saved.preferences)
+    ) {
+      setAccountNotice(null);
+      setConfirmOverwrite(true);
+      return;
+    }
+
+    const email = account.email;
+    setConfirmOverwrite(false);
+    setAccountNotice(null);
+    setAccountBusy(true);
+
+    const result = await putAccountPreferences(current);
+    setAccountBusy(false);
+
+    if (result.ok) {
+      setAccount({ status: "signed-in", email, saved: result.data });
+      // Keep the browser copy in step with a confirmed account save.
+      savePreferences(current);
+      setShowRestored(false);
+      setAccountNotice({ tone: "success", message: "Saved to your account." });
+      return;
+    }
+
+    if (result.code === "unauthorized") {
+      setAccount({ status: "signed-out" });
+      setAccountNotice({
+        tone: "error",
+        message: "Your session has ended. Sign in again to save this brief.",
+      });
+      return;
+    }
+
+    if (result.status === 422) {
+      setAccountNotice({
+        tone: "error",
+        message:
+          "Some selected notes, families, or occasions are no longer in the catalog. Refresh the page and pick again.",
+      });
+    } else if (result.status === 429) {
+      setAccountNotice({
+        tone: "error",
+        message: "Too many requests. Wait a moment, then try again.",
+      });
+    } else if (result.status === 413) {
+      setAccountNotice({
+        tone: "error",
+        message: "That preference payload was too large.",
+      });
+    } else {
+      setAccountNotice({
+        tone: "error",
+        message: "We couldn't save your brief right now. Try again.",
+      });
+    }
+  };
+
+  const persistDraftForSignIn = () => {
+    // Keep the current draft in this browser before sending the visitor to
+    // sign in, so /match can restore it after the round trip.
+    const parsed = recommendationPreferencesSchema.safeParse(preferences);
+    if (parsed.success) savePreferences(parsed.data);
+  };
+
+  const accountPanel = (
+    <AccountBriefPanel
+      account={account}
+      preferences={preferences}
+      busy={accountBusy}
+      notice={accountNotice}
+      confirmOverwrite={confirmOverwrite}
+      onSave={() => void saveToAccount(false)}
+      onConfirmSave={() => void saveToAccount(true)}
+      onCancelOverwrite={() => setConfirmOverwrite(false)}
+      onLoad={loadAccountBrief}
+      onPersistDraft={persistDraftForSignIn}
+    />
+  );
+
   if (options.notes.length === 0) {
     return (
       <main className="mx-auto w-full max-w-3xl px-6 py-12 md:px-10 md:py-16">
@@ -1310,6 +1626,7 @@ function MatchForm({
         result={result}
         preferences={preferences}
         noteBySlug={noteBySlug}
+        accountPanel={accountPanel}
         onEdit={() => {
           setView("quiz");
           setStep(0);
@@ -1343,6 +1660,8 @@ function MatchForm({
           explains itself.
         </p>
       </header>
+
+      {accountPanel}
 
       <div className="mt-10">
         <div className="flex items-center justify-between gap-4">
@@ -1992,8 +2311,9 @@ function MatchForm({
       </form>
 
       <p className="mt-6 text-[11px] leading-relaxed text-bone/40">
-        Your answers stay in this browser. There is no account and no server
-        storage. You can start over at any time.
+        Matching works without an account. Your answers stay in this browser
+        unless you sign in and choose Save to account. You can start over at
+        any time.
       </p>
     </main>
   );
@@ -2003,12 +2323,14 @@ function ResultsView({
   result,
   preferences,
   noteBySlug,
+  accountPanel,
   onEdit,
   onReset,
 }: {
   result: RecommendationResponse;
   preferences: RecommendationPreferences;
   noteBySlug: Map<string, RecommendationOptionNote>;
+  accountPanel: ReactNode;
   onEdit: () => void;
   onReset: () => void;
 }) {
@@ -2051,6 +2373,8 @@ function ResultsView({
             : ""}
         </p>
       </header>
+
+      {accountPanel}
 
       <section
         aria-labelledby="brief-heading"

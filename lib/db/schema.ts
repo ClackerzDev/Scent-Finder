@@ -42,6 +42,16 @@ export const submissionStatusEnum = pgEnum("submission_status", [
   "approved",
   "rejected",
 ]);
+export const notePreferenceSentimentEnum = pgEnum("note_preference_sentiment", [
+  "love",
+  "like",
+  "avoid",
+  "required",
+]);
+export const familyPreferenceSentimentEnum = pgEnum(
+  "family_preference_sentiment",
+  ["love", "avoid", "required"]
+);
 
 export const brands = pgTable(
   "brands",
@@ -267,6 +277,161 @@ export const fragranceSubmissions = pgTable(
   (table) => [index("fragrance_submissions_status_idx").on(table.status)]
 );
 
+/**
+ * Better Auth core tables.
+ *
+ * Better Auth owns these rows; application code only reads the user id from a
+ * verified session. Table names are plural while Better Auth model names stay
+ * singular, so the Drizzle adapter receives an explicit model -> table map in
+ * `lib/auth.ts`.
+ */
+export const users = pgTable("users", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  emailVerified: boolean("email_verified").default(false).notNull(),
+  image: text("image"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}, (table) => [uniqueIndex("users_email_idx").on(table.email)]);
+
+export const sessions = pgTable("sessions", {
+  id: text("id").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  token: text("token").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+}, (table) => [
+  uniqueIndex("sessions_token_idx").on(table.token),
+  index("sessions_user_id_idx").on(table.userId),
+]);
+
+export const accounts = pgTable("accounts", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at", {
+    withTimezone: true,
+  }),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+    withTimezone: true,
+  }),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}, (table) => [
+  index("accounts_user_id_idx").on(table.userId),
+  uniqueIndex("accounts_provider_account_idx").on(
+    table.providerId,
+    table.accountId
+  ),
+]);
+
+export const verifications = pgTable("verifications", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}, (table) => [index("verifications_identifier_idx").on(table.identifier)]);
+
+/**
+ * Saved preference briefs.
+ *
+ * One saved brief per user, stored relationally: scalar answers live on
+ * `user_preferences`, and note/family/occasion choices are child rows keyed by
+ * catalog ids. The canonical API/localStorage shape is reconstructed in the DAL
+ * and is the only shape the application passes around.
+ */
+export const userPreferences = pgTable("user_preferences", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  season: text("season").notNull().default("any"),
+  budgetPhp: integer("budget_php"),
+  audience: text("audience").notNull().default("any"),
+  strictAudience: boolean("strict_audience").notNull().default(false),
+  longevity: text("longevity").notNull().default("any"),
+  sillage: text("sillage").notNull().default("any"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+}, (table) => [
+  check("user_preferences_budget_range", sql`${table.budgetPhp} is null or (${table.budgetPhp} >= 1 and ${table.budgetPhp} <= 1000000)`),
+]);
+
+export const userNotePreferences = pgTable("user_note_preferences", {
+  userId: text("user_id")
+    .notNull()
+    .references(() => userPreferences.userId, { onDelete: "cascade" }),
+  noteId: integer("note_id")
+    .notNull()
+    .references(() => notes.id, { onDelete: "cascade" }),
+  sentiment: notePreferenceSentimentEnum("sentiment").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.noteId] }),
+  index("user_note_preferences_note_id_idx").on(table.noteId),
+]);
+
+export const userFamilyPreferences = pgTable("user_family_preferences", {
+  userId: text("user_id")
+    .notNull()
+    .references(() => userPreferences.userId, { onDelete: "cascade" }),
+  familyId: integer("family_id")
+    .notNull()
+    .references(() => noteFamilies.id, { onDelete: "cascade" }),
+  sentiment: familyPreferenceSentimentEnum("sentiment").notNull(),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.familyId] }),
+  index("user_family_preferences_family_id_idx").on(table.familyId),
+]);
+
+export const userTagPreferences = pgTable("user_tag_preferences", {
+  userId: text("user_id")
+    .notNull()
+    .references(() => userPreferences.userId, { onDelete: "cascade" }),
+  tagId: integer("tag_id")
+    .notNull()
+    .references(() => tags.id, { onDelete: "cascade" }),
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.tagId] }),
+  index("user_tag_preferences_tag_id_idx").on(table.tagId),
+]);
+
 export type BrandRow = typeof brands.$inferSelect;
 export type FragranceRow = typeof fragrances.$inferSelect;
 export type NoteRow = typeof notes.$inferSelect;
+export type UserRow = typeof users.$inferSelect;
+export type UserPreferencesRow = typeof userPreferences.$inferSelect;

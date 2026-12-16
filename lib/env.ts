@@ -10,7 +10,9 @@ import { z } from "zod";
  *   schema stays optional here and the driver chooses.
  * - `DIRECT_DATABASE_URL` is the non-pooled Neon URL used by migrations.
  *   `DATABASE_URL_UNPOOLED` is accepted as the name Neon's CLI writes.
- * - Better Auth variables become required in Phase 3.
+ * - Better Auth runtime requirements are enforced in `lib/auth-config.ts`:
+ *   production needs a secret, base URL, and auth email sender, while the
+ *   production build phase may prerender without email secrets.
  * - Rate limiting / Turnstile variables become required in Phase 5.
  *
  * Validation runs at import time so a misconfigured deploy fails fast
@@ -26,6 +28,7 @@ const serverEnvSchema = z.object({
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_URL: z.url().optional(),
   RESEND_API_KEY: z.string().min(1).optional(),
+  AUTH_EMAIL_FROM: z.string().min(1).optional(),
   UPSTASH_REDIS_REST_URL: z.url().optional(),
   UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
   TURNSTILE_SECRET_KEY: z.string().min(1).optional(),

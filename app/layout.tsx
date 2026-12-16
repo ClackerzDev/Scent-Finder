@@ -44,24 +44,30 @@ export default function RootLayout({
             >
               Scent Match<span className="text-champagne">.</span>
             </Link>
-            <div className="flex items-center gap-6 md:gap-9">
+            <div className="flex items-center gap-4 sm:gap-6 md:gap-9">
               <Link
                 href="/#how-it-works"
-                className="text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone md:text-[10px] md:tracking-[0.24em]"
+                className="hidden whitespace-nowrap text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone sm:inline md:text-[10px] md:tracking-[0.24em]"
               >
                 How it works
               </Link>
               <Link
                 href="/finder"
-                className="text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone md:text-[10px] md:tracking-[0.24em]"
+                className="whitespace-nowrap text-[9px] uppercase tracking-[0.16em] text-bone/55 transition hover:text-bone sm:tracking-[0.2em] md:text-[10px] md:tracking-[0.24em]"
               >
                 Finder
               </Link>
               <Link
                 href="/match"
-                className="border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.24em] text-bone transition hover:border-champagne"
+                className="whitespace-nowrap border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.18em] text-bone transition hover:border-champagne sm:tracking-[0.24em]"
               >
                 Match
+              </Link>
+              <Link
+                href="/account"
+                className="whitespace-nowrap text-[9px] uppercase tracking-[0.16em] text-bone/55 transition hover:text-bone sm:tracking-[0.2em] md:text-[10px] md:tracking-[0.24em]"
+              >
+                Account
               </Link>
             </div>
           </div>
@@ -81,7 +87,7 @@ export default function RootLayout({
                 Fragrance discovery, without the blind buy.
               </p>
             </div>
-            <div className="flex gap-8 text-[10px] uppercase tracking-[0.24em] text-bone/55">
+            <div className="flex flex-wrap gap-x-6 gap-y-3 text-[10px] uppercase tracking-[0.24em] text-bone/55">
               <Link href="/" className="transition hover:text-bone">
                 Home
               </Link>
@@ -96,6 +102,9 @@ export default function RootLayout({
               </Link>
               <Link href="/match" className="transition hover:text-bone">
                 Match
+              </Link>
+              <Link href="/account" className="transition hover:text-bone">
+                Account
               </Link>
             </div>
           </div>

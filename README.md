@@ -6,9 +6,10 @@ budget.
 
 The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
 finder and detail pages through a server-only data access layer. One recommender
-sits on top of it: a four-step preference flow at `/match`. Accounts and
-feedback are planned in `DEVLOG.md`, which is the project's working memory and
-handoff document.
+sits on top of it: a four-step preference flow at `/match`. Optional email
+accounts can save one brief and load it back into Match; matching itself stays
+anonymous and stateless. Feedback and moderation are planned in `DEVLOG.md`,
+which is the project's working memory and handoff document.
 
 ## Stack
 
@@ -17,6 +18,8 @@ handoff document.
 - Tailwind CSS 4
 - Neon Postgres (production) or embedded PGlite (local) via `postgres-js` +
   Drizzle ORM
+- Better Auth 1.7 (email/password, Drizzle adapter, email verification)
+- Resend REST API for auth email (development logs links to the server console)
 - Zod for environment, seed, and input validation
 - Archivo variable font (self-hosted, SIL OFL)
 - Vitest for unit and database tests
@@ -51,6 +54,21 @@ Copy `.env.example` to `.env.local`.
 
 Production requires `DATABASE_URL`. `lib/env.ts` validates values at startup and
 fails fast on invalid input.
+
+Auth settings (`lib/auth-config.ts`) are also validated at runtime:
+
+- `BETTER_AUTH_URL` — public origin of the app (for example
+  `https://scent-match.example`); also used as the only trusted auth origin.
+- `BETTER_AUTH_SECRET` — at least 32 characters; generate with
+  `openssl rand -base64 32`.
+- `RESEND_API_KEY` and `AUTH_EMAIL_FROM` — Resend key and sender address for
+  verification and password-reset email.
+
+Production runtime requires all four values. The production build phase is
+exempt from the email requirement so CI can prerender without secrets. Local
+development falls back to `http://localhost:3000` and a development-only secret,
+and logs verification and reset links to the server console instead of sending
+email. Never reuse the development secret or share real values.
 
 ### Neon CLI setup
 
@@ -89,6 +107,31 @@ audience are hard requirements. The scorer is `rules-v2`. Every result explains
 itself, and shortlists are capped at ten results with a 20% relevance floor.
 Filters use the curated note and family tags on this site, not a manufacturer
 ingredient list, so a match is never a guarantee of safety.
+
+## Accounts and saved briefs
+
+Accounts are optional and used only to keep one saved brief across browsers.
+
+- `/account` handles sign-up, email verification, sign-in, sign-out, and password
+  reset. Sign-up returns a generic "check your inbox" response; verification
+  and reset links are emailed through Resend in production.
+- Signed-in users save explicitly from `/match` ("Save to account"). If the
+  account already has a different brief, the UI asks before overwriting and
+  offers to load the account brief instead. Loading a brief mirrors it to
+  `localStorage`, and deleting it requires confirmation.
+- `GET`/`PUT`/`DELETE /api/preferences` read, replace, and delete the signed-in
+  user's brief. Every request resolves the user from the Better Auth session
+  cookie; a browser-supplied user id is never trusted. Signed-out requests get
+  `401`. `PUT` reuses the canonical `RecommendationPreferences` schema, rejects
+  unknown catalog notes/families/occasions with `422`, caps bodies at 8 KB, and
+  checks same-origin on writes.
+- Saved briefs are stored relationally in `user_preferences`,
+  `user_note_preferences`, `user_family_preferences`, and `user_tag_preferences`
+  (migration `drizzle/0002_lush_red_hulk.sql`) and reconstructed in the same
+  canonical shape used by `/match` and `/api/recommendations`.
+- Auth secrets are server-only; the browser talks to `/api/auth/*` through
+  `lib/auth-client.ts`. Anonymous matching remains stateless and never touches
+  the account or saved-brief tables.
 
 ## Catalog data
 

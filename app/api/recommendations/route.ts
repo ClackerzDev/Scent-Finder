@@ -5,6 +5,7 @@ import {
 } from "@/lib/dal/recommendations";
 import { recommendationRequestSchema } from "@/lib/recommendations/input";
 import { recommend } from "@/lib/recommendations/score";
+import { readLimitedBody } from "@/lib/security/body";
 import { clientKey, isSameOrigin } from "@/lib/security/origin";
 import { rateLimit } from "@/lib/security/rate-limit";
 
@@ -30,35 +31,6 @@ function json(
       ...init.headers,
     },
   });
-}
-
-async function readBody(request: Request, limit: number): Promise<string> {
-  if (!request.body) return "";
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      throw new Error("payload_too_large");
-    }
-    chunks.push(value);
-  }
-
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
@@ -100,7 +72,7 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   let raw: string;
   try {
-    raw = await readBody(request, MAX_BODY_BYTES);
+    raw = await readLimitedBody(request, MAX_BODY_BYTES);
   } catch (error) {
     if (error instanceof Error && error.message === "payload_too_large") {
       return json(

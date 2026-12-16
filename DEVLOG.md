@@ -52,8 +52,8 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Lint | ESLint 9 + `eslint-config-next` |
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
 | Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
-| Auth | None yet |
-| Tests | Vitest 4 — 70 tests across 10 files: currency, seed integrity, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer |
+| Auth | Better Auth 1.7.30 (email/password, Drizzle adapter, email verification) on the same Neon DB; Resend REST for email |
+| Tests | Vitest 4 — 162 tests across 18 files: currency, seed integrity, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer, auth config, origin/rate-limit, preference equality, next-path, saved-brief parsers, PGlite saved-brief DAL, `/api/preferences` route |
 | CI | GitHub Actions: lint, typecheck, test, build on pushes to `main` and every PR |
 | Package manager | npm (`package-lock.json`) |
 
@@ -63,9 +63,12 @@ The app ranks perfumes against those preferences, explains why each match was ch
 |---|---|
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Server page loads the cached catalog; client component filters and sorts it |
-| `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page |
+| `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page; signed-in users can explicitly save/load/overwrite their account brief |
+| `/account` | Sign up, email verification, sign in/out, forgot/reset password, and saved-brief view/load/delete; static page with a client island behind `<Suspense>` |
 | `/quiz`, `/quiz/*` | 307 redirect to `/match` (`next.config.ts`), preserving bookmarks and old links |
 | `/api/recommendations` | `POST` only; origin check, rate limit, 8 KB cap, Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
+| `/api/preferences` | `GET`/`PUT`/`DELETE` for the signed-in user's saved brief; session-derived ownership, same-origin writes, rate limit, 8 KB cap, canonical schema, `no-store`; `401` when signed out |
+| `/api/auth/[...all]` | Better Auth handler (sign-up, sign-in, verification, password reset, session, sign-out) |
 | `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
@@ -115,15 +118,30 @@ secrets.
 `lib/config.ts` holds the currency decision: **PHP (Philippine pesos)**, stored as
 whole pesos and formatted by `formatPrice` (e.g. `₱1,499`).
 
+`lib/auth.ts` creates the server-only Better Auth instance with a Drizzle adapter
+on the same Postgres database. Better Auth table names are plural (`users`,
+`sessions`, `accounts`, `verifications`) while model names stay singular through
+an explicit adapter map; cookies use the `scent-match` prefix. Saved briefs live
+in `user_preferences` plus child tables keyed by catalog note/family/tag ids.
+`lib/dal/preferences.ts` is the only code that reads or writes them, always
+scoped by the session user id, and reconstructs the canonical
+`RecommendationPreferences` shape. `lib/preferences/account.ts` holds the shared
+client/server types and browser fetch helpers, and
+`lib/recommendations/compare.ts` compares briefs order-insensitively.
+
 ### Known gaps
 
-- Neon `dev` is migrated and seeded (schema `0001`); `production` is linked but
-  intentionally unmigrated and unseeded. Migrate and seed production at deploy
-  time.
+- Neon `dev` is migrated and seeded (schema `0002`, including Better Auth and
+  saved-brief tables); `production` is linked but intentionally unmigrated and
+  unseeded. Migrate and seed production and set the production auth variables at
+  deploy time before enabling sign-in.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
-- No auth, sessions, or accounts yet; the match flow is anonymous and localStorage-only
-- No Server Actions yet; the only API route is `POST /api/recommendations`
+- Auth email is not yet wired to a verified production domain; production
+  requires `RESEND_API_KEY` and `AUTH_EMAIL_FROM` and will fail fast without
+  them.
+- No Server Actions yet; mutations go through `POST /api/recommendations`,
+  `GET`/`PUT`/`DELETE /api/preferences`, and `/api/auth/*`.
 - Rate limiting is in-memory per process (60 requests/minute per client key), so it is a basic abuse guard, not a distributed quota (Phase 5)
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder still filters the whole catalog in the browser (25 rows); planned to move
@@ -468,7 +486,7 @@ Do not claim a perfume is allergen-free.
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
 | 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
 | 2. Anonymous recommender | Complete on `main` (2026-12-12); shared Neon `dev` migrated | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
-| 3. Accounts + saved prefs | Planned | Better Auth, merge quiz on signup, account preferences page |
+| 3. Accounts + saved prefs | Complete on Neon `dev` (2026-12-16); `production` pending | Better Auth, account page, explicit saved briefs, local-vs-account merge UX |
 | 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
 | 5. Hardening + launch | Planned | CSP/headers, E2E tests, accessibility, monitoring, privacy/terms, backup drill |
 | 6. Optional | Deferred | Embeddings, collaborative filtering, price/availability |
@@ -1404,6 +1422,142 @@ is verified, and harden the public endpoint helpers.
 
 ---
 
+### 2026-12-16 — Phase 3: Better Auth accounts and explicit saved briefs
+
+**Goal:** Optional email accounts on the same Neon database, with one saved
+brief per user stored relationally and shared from the canonical preference
+contract. Anonymous matching stays stateless; nothing is written to an account
+unless the user explicitly saves it.
+
+**Changed:**
+
+- `lib/db/schema.ts`, `drizzle/0002_lush_red_hulk.sql`: added Better Auth
+  `users`, `sessions`, `accounts`, and `verifications` tables plus
+  `user_preferences`, `user_note_preferences`, `user_family_preferences`, and
+  `user_tag_preferences`. Child rows cascade from `user_preferences` and
+  reference catalog ids; preferences are never stored as JSON blobs.
+- `lib/auth-config.ts`, `lib/auth.ts`, `lib/auth-email.ts`,
+  `lib/auth-client.ts`, `app/api/auth/[...all]/route.ts`:
+  - Better Auth email/password with the Drizzle adapter, explicit plural
+    table mapping, `scent-match` cookie prefix, `nextCookies()` last, and an
+    in-memory rate limit;
+  - email verification is required before sign-in
+    (`requireEmailVerification`, `sendOnSignUp`, `sendOnSignIn`,
+    `autoSignInAfterVerification: false`); password reset revokes all sessions;
+  - duplicate sign-ups receive the same generic response and trigger an
+    `onExistingUserSignUp` email instead of revealing account existence;
+  - Resend REST sends auth email when configured; development logs messages
+    and links to the server console and never does so in production;
+  - production runtime fails fast unless `BETTER_AUTH_SECRET` (32+ chars),
+    `BETTER_AUTH_URL`, `RESEND_API_KEY`, and `AUTH_EMAIL_FROM` are present;
+    the production build phase is exempt from the email requirement.
+- `lib/security/body.ts`: extracted the shared streaming 8 KB body reader used
+  by both `/api/recommendations` and `/api/preferences`.
+- `lib/preferences/account.ts`, `lib/dal/preferences.ts`,
+  `app/api/preferences/route.ts`:
+  - `GET` returns `401` when signed out or `{ saved, user: { email } }`;
+  - `PUT` accepts the canonical `RecommendationPreferences`, validates catalog
+    membership for notes/families/occasions (`422` when stale), replaces the
+    whole brief transactionally, and returns `{ saved }`;
+  - `DELETE` is idempotent (`{ ok: true }`);
+  - every query is scoped by the session user id, never a client-supplied id;
+    writes check same-origin, all responses are `no-store` and rate limited;
+  - reads rebuild arrays in canonical catalog order; `preferencesEqual` compares
+    briefs order-insensitively.
+- `components/preference-summary.tsx`: shared `SummaryPills` used by `/match`
+  and `/account`.
+- `app/match/match-client.tsx`:
+  - signed-out visitors see "Sign in to save" (links to `/account?next=/match`
+    after best-effort local save) and matching remains unchanged;
+  - signed-in users see their account status and an explicit "Save to account"
+    action; a different saved brief prompts to overwrite or load the account
+    brief, never auto-overwrites, and identical briefs show "Saved to account";
+  - loading an account brief sanitizes against live options, recomputes
+    expanded panels, mirrors to `localStorage`, returns to the quiz view, and
+    reports success (including when local storage is blocked).
+- `app/account/page.tsx`, `app/account/account-client.tsx`: sign-up, generic
+  check-email notice, resend verification, sign-in, unverified-email handling,
+  forgot/reset password with token handling and `router.replace` cleanup,
+  verified notice, sign-out, and saved-brief view/load/delete with confirmation.
+  `lib/account/next-path.ts` rejects off-site `next` targets and control
+  characters; the page keeps `useSearchParams` behind `<Suspense>`.
+- `app/layout.tsx`: added Account to the header (hidden "How it works" link on
+  narrow screens so all links fit at 390 px) and footer, with wrapping footer
+  links.
+- `.env.example`, `lib/env.ts`: documented and accepted `AUTH_EMAIL_FROM` and
+  the Better Auth variables; no values committed.
+- Added tests for auth settings, `preferencesEqual`, `safeNextPath`, saved-brief
+  payload parsing/fetch helpers, the PGlite DAL (canonical round-trip, two-user
+  isolation, cascade delete, replacement, unknown catalog entries, empty
+  brief), and the `/api/preferences` route (401/403/415/413/400/422/429/503/500,
+  session-derived ownership, DELETE idempotency). `vitest.config.mts` now
+  aliases `@/` to the repo root.
+
+**Decisions:**
+
+- Accounts are optional and never required to match. The local brief stays in
+  `localStorage`; the account holds a separate explicit copy, and signing out
+  does not clear local answers.
+- The saved brief uses the exact canonical `RecommendationPreferences` shape;
+  relational storage is an implementation detail of the DAL.
+- Merge is user-driven in all cases: save from `/match` is explicit, conflicts
+  prompt before overwriting, and loading from the account or `/account` is an
+  explicit action that mirrors the account brief into local storage.
+- Verification and reset links navigate through Better Auth routes with
+  `callbackURL` / `redirectTo`; after reset the app clears the token from the
+  URL and asks the user to sign in with the new password.
+- Production sign-in remains disabled-by-configuration until the production DB
+  is migrated and the auth environment variables are set.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (162 tests across 18
+  files), and `npm run build` (35 static/dynamic entries; `/account` static,
+  `/api/auth/[...all]` and `/api/preferences` dynamic) pass.
+- Migration `0002` applied cleanly to the Neon `dev` branch; all Better Auth and
+  saved-brief tables exist and the drizzle journal shows all three migrations.
+- End-to-end dev-server pass in the in-app browser against Neon `dev`:
+  sign-up returned the generic check-email notice; the logged verification
+  link verified the email and redirected to `/account?verified=1&next=%2Fmatch`;
+  unverified sign-in was blocked with a fresh link; sign-in redirected to
+  `/match`; "Save to account" persisted, survived a reload, and showed "Saved to
+  account"; an edit produced the different-brief prompt; "Load account brief
+  instead" restored the saved answers; overwrite saved the edited brief and
+  survived reload; `/account` showed the saved summary and "Load in Match"
+  loaded it; delete confirmed and returned the empty state; sign-out kept local
+  answers; forgot/reset password rejected a mismatched confirmation, accepted a
+  new password, cleared the token, rejected the old password, accepted the new
+  one; invalid reset tokens showed the usable error and returned to request a
+  new link.
+- Mobile 390 px pass through headless Chrome CDP: `/`, `/match`, and `/account`
+  report `scrollWidth === 390` with no horizontal overflow; the header shows
+  brand, Finder, Match, and Account; footer links wrap.
+- Test accounts created during verification were deleted from the Neon `dev`
+  branch; `users`, `sessions`, `accounts`, `verifications`, and
+  `user_preferences` were confirmed empty afterward. No test credentials or
+  secrets were written to the repo.
+
+**Known issues / follow-ups:**
+
+- Deploy-time work remains: migrate and seed the Neon `production` branch, set
+  `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `RESEND_API_KEY`, and
+  `AUTH_EMAIL_FROM`, verify the Resend sending domain, and smoke-test
+  verification/reset email on the production URL before enabling sign-in.
+- Better Auth's built-in rate limit is in-memory per process like the app
+  limiter; move both to a shared store before public traffic (Phase 5).
+- The `GET /api/preferences` read is rate limited and scoped by session but
+  does not independently require `emailVerified`; normal sign-in already blocks
+  unverified accounts, and the account UI treats unverified sessions as having
+  no saved brief.
+- No account deletion flow yet (only saved-brief deletion); decide before
+  launch whether to add self-serve account deletion or document a contact path.
+- The 4 moderate dev-only `drizzle-kit` advisories remain; no forced upgrade.
+
+**Next:** Phase 4 feedback and moderation, after deploy-time migration/seed and
+production auth configuration.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -1438,17 +1592,27 @@ Phase 2 follow-through:
    shared rate-limit store keyed by a trusted edge identity, and add a
    nonce-based CSP (Phase 5).
 
-Phase 3 (accounts and saved preferences):
+Phase 3 (accounts and saved preferences) is complete on Neon `dev`:
 
-1. Add Better Auth backed by the same Neon database, developed on a personal
-   branch and applied once to shared `dev` after review.
-2. Keep anonymous matching stateless. Save preferences and feedback only for
-   signed-in users, behind an explicit user action.
-3. Reuse the canonical preference contract for saved briefs; do not create a
-   second storage shape. Check auth ownership on every saved row.
-4. Keep auth secrets server-only and add a production callback URL before
-   enabling sign-in.
-5. Decide the local-vs-account merge flow before shipping account saves.
+1. Better Auth tables and saved-brief tables are in migration `0002` and applied
+   to `dev`; anonymous matching remains stateless.
+2. Saved briefs use the canonical contract, are written only behind an explicit
+   "Save to account" action, and every query is scoped by the session user id.
+3. `/account` and the `/match` account panel are verified end-to-end at desktop
+   and 390 px.
+
+Phase 3 deploy follow-through:
+
+1. Migrate and seed the Neon `production` branch (schema `0002`), then set
+   `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the production origin),
+   `RESEND_API_KEY`, and `AUTH_EMAIL_FROM` in the host's environment.
+2. Verify the Resend sending domain and smoke-test verification and
+   password-reset delivery on the production URL before enabling sign-in.
+3. Confirm the production proxy preserves `Host` for the same-origin checks.
+4. Decide whether to add self-serve account deletion or document a contact path
+   before launch.
+5. Move the app and Better Auth rate limiters to a shared store in Phase 5;
+   keep CSP and the security headers work on the Phase 5 list.
 
 ---
 
@@ -1458,9 +1622,10 @@ Phase 3 (accounts and saved preferences):
 DATABASE_URL                # pooled Neon URL used by the app
 DATABASE_URL_UNPOOLED       # direct Neon URL written by the CLI; used by migrations
 DIRECT_DATABASE_URL         # alternative direct URL name
-BETTER_AUTH_SECRET
-BETTER_AUTH_URL
-RESEND_API_KEY              # or another email provider
+BETTER_AUTH_SECRET          # 32+ chars; server-only
+BETTER_AUTH_URL             # public production origin
+RESEND_API_KEY              # server-only email sender (Resend REST)
+AUTH_EMAIL_FROM             # verified Resend sender, e.g. "Scent Match <auth@domain>"
 UPSTASH_REDIS_REST_URL      # rate limiting, later
 UPSTASH_REDIS_REST_TOKEN
 TURNSTILE_SECRET_KEY        # optional, later
