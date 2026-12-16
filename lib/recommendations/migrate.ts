@@ -1,15 +1,19 @@
 /**
- * One-time migration from the two pre-merge saves.
+ * One-time migration from the pre-closeout saves.
  *
- * Before this consolidation the quiz stored a different shape under
- * `scent-match.preferences.v1` and the long form stored the canonical shape
- * under `scent-match.match-preferences.v1`. We fold both into the canonical
- * preferences so testers do not lose their answers.
+ * Three shapes may exist in a browser:
  *
- * The quiz had no allergy field and treated "avoid" as a hard filter. Those
- * avoided notes move to the soft `avoidNotes` bucket; allergies must be chosen
- * again in the unified form. The quiz's family-level exclusions have no
- * canonical equivalent and are dropped.
+ * 1. `scent-match.preferences.v1` — the four-step quiz. It used
+ *    `loved/mustHave/avoided` families and notes, all of which have canonical
+ *    equivalents now.
+ * 2. `scent-match.match-preferences.v1` — the long form. It used the canonical
+ *    fields plus an `allergyNotes` bucket.
+ * 3. `scent-match.match-preferences.v2` — the previous consolidated build. It
+ *    also stored `allergyNotes`.
+ *
+ * Allergy selections become ordinary hard avoids. They were never an
+ * ingredient or safety check, and the UI now says so. Legacy keys are only
+ * removed after the rewritten save has been confirmed.
  */
 
 import {
@@ -37,13 +41,29 @@ const OCCASIONS = new Set<string>(["Daily", "Office", "Night Out", "Formal"]);
 
 const AUDIENCES = new Set<string>(["masculine", "feminine", "unisex"]);
 
+export interface LegacyMatchMigration {
+  preferences: RecommendationPreferences;
+  /** True when old allergy notes were folded into the avoid bucket. */
+  movedAllergyNotes: boolean;
+  /** True when the stored shape had to be rewritten. */
+  converted: boolean;
+}
+
 function strings(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value.filter((entry): entry is string => typeof entry === "string");
 }
 
+function unique<T>(values: readonly T[]): T[] {
+  return [...new Set(values)];
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFamily(value: string): value is NoteFamily {
+  return FAMILIES.has(value);
 }
 
 function seasonToCode(value: unknown): "any" | "warm" | "cool" {
@@ -61,6 +81,48 @@ function budget(value: unknown): { budgetPhp?: number } {
   return { budgetPhp: amount };
 }
 
+/**
+ * Convert a canonical-shaped save, folding the old allergy bucket into avoid.
+ * A saved object with no allergy key is already current and passes through.
+ */
+function canonicalFromLegacy(
+  rawPreferences: unknown
+): LegacyMatchMigration | null {
+  if (!isRecord(rawPreferences)) return null;
+
+  const direct = recommendationPreferencesSchema.safeParse(rawPreferences);
+  if (direct.success) {
+    return {
+      preferences: direct.data,
+      movedAllergyNotes: false,
+      converted: false,
+    };
+  }
+
+  // Every previous consolidated save carried `allergyNotes`, even when empty,
+  // and `.strict()` rejects the unknown key. Strip it and merge its contents.
+  if (!("allergyNotes" in rawPreferences)) return null;
+
+  const { allergyNotes: allergyValue, ...rest } = rawPreferences;
+  const allergyNotes = strings(allergyValue);
+  const avoidNotes = unique([
+    ...strings(rawPreferences.avoidNotes),
+    ...allergyNotes,
+  ]);
+
+  const converted = recommendationPreferencesSchema.safeParse({
+    ...rest,
+    avoidNotes,
+  });
+  if (!converted.success) return null;
+
+  return {
+    preferences: converted.data,
+    movedAllergyNotes: allergyNotes.length > 0,
+    converted: true,
+  };
+}
+
 /** Map the old four-step quiz object onto canonical preferences. */
 export function mapLegacyQuizPreferences(
   raw: unknown
@@ -68,26 +130,44 @@ export function mapLegacyQuizPreferences(
   if (!isRecord(raw)) return null;
   if (raw.version !== 1) return null;
 
-  const lovedNotes = strings(raw.lovedNotes);
-  const lovedFamilies = strings(raw.lovedFamilies).filter(
-    (family): family is NoteFamily => FAMILIES.has(family)
+  const lovedNotes = unique(strings(raw.lovedNotes));
+  const lovedFamilies = unique(strings(raw.lovedFamilies).filter(isFamily));
+  const mustHaveNotes = new Set(strings(raw.mustHaveNotes));
+  const mustHaveFamilies = new Set(
+    strings(raw.mustHaveFamilies).filter(isFamily)
+  );
+  const avoidedNotes = new Set(strings(raw.avoidedNotes));
+  const avoidedFamilies = new Set(
+    strings(raw.avoidedFamilies).filter(isFamily)
   );
 
-  // The canonical engine treats required notes as their own bucket, so a note
-  // cannot be both loved and required. Keep the stronger "must include" claim.
-  const requiredSet = new Set(
-    strings(raw.mustHaveNotes).filter((slug) => lovedNotes.includes(slug))
+  // The old UI only offered loved items as must-haves, so a valid save is
+  // already a subset. A hand-edited overlap is resolved in favour of the hard
+  // exclusion: never turn an avoid into a requirement.
+  const requiredNotes = lovedNotes.filter(
+    (slug) => mustHaveNotes.has(slug) && !avoidedNotes.has(slug)
   );
-  const loveNotes = lovedNotes.filter((slug) => !requiredSet.has(slug));
-  const requiredNotes = [...requiredSet];
+  const requiredNoteSet = new Set(requiredNotes);
+  const loveNotes = lovedNotes.filter(
+    (slug) => !requiredNoteSet.has(slug) && !avoidedNotes.has(slug)
+  );
+
+  const requiredFamilies = lovedFamilies.filter(
+    (family) => mustHaveFamilies.has(family) && !avoidedFamilies.has(family)
+  );
+  const requiredFamilySet = new Set(requiredFamilies);
+  const families = lovedFamilies.filter(
+    (family) => !requiredFamilySet.has(family) && !avoidedFamilies.has(family)
+  );
 
   const candidate = {
     loveNotes,
     likeNotes: [],
-    avoidNotes: strings(raw.avoidedNotes),
-    allergyNotes: [],
+    avoidNotes: [...avoidedNotes],
     requiredNotes,
-    families: lovedFamilies,
+    families,
+    avoidFamilies: [...avoidedFamilies],
+    requiredFamilies,
     occasions: strings([raw.occasion]).filter(
       (occasion): occasion is Occasion => OCCASIONS.has(occasion)
     ),
@@ -106,13 +186,26 @@ export function mapLegacyQuizPreferences(
   return parsed.success ? parsed.data : null;
 }
 
-/** Read the old long-form envelope, which already used canonical fields. */
+/** Read a version-1 long-form envelope. */
 export function mapLegacyMatchPreferences(
   raw: unknown
-): RecommendationPreferences | null {
+): LegacyMatchMigration | null {
   if (!isRecord(raw)) return null;
   if (raw.version !== 1 || !("preferences" in raw)) return null;
 
-  const parsed = recommendationPreferencesSchema.safeParse(raw.preferences);
-  return parsed.success ? parsed.data : null;
+  const migrated = canonicalFromLegacy(raw.preferences);
+  return migrated ? { ...migrated, converted: true } : null;
+}
+
+/**
+ * Read a version-2 envelope. New saves pass through unchanged; the previous
+ * consolidated shape (with `allergyNotes`) is converted in place.
+ */
+export function mapStoredMatchPreferences(
+  raw: unknown
+): LegacyMatchMigration | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 2 || !("preferences" in raw)) return null;
+
+  return canonicalFromLegacy(raw.preferences);
 }

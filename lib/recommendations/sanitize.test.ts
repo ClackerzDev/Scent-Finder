@@ -21,10 +21,11 @@ describe("sanitizePreferences", () => {
       {
         loveNotes: ["vanilla", "discontinued-note"],
         likeNotes: ["gone"],
-        avoidNotes: [],
-        allergyNotes: ["also-gone"],
+        avoidNotes: ["also-gone"],
         requiredNotes: [],
         families: [],
+        avoidFamilies: [],
+        requiredFamilies: [],
         occasions: [],
         season: "any",
         audience: "any",
@@ -37,20 +38,24 @@ describe("sanitizePreferences", () => {
 
     expect(result?.loveNotes).toEqual(["vanilla"]);
     expect(result?.likeNotes).toEqual([]);
-    expect(result?.allergyNotes).toEqual([]);
+    expect(result?.avoidNotes).toEqual([]);
   });
 
-  it("drops unknown families and occasions", () => {
+  it("drops unknown families and occasions from every family bucket", () => {
     const result = sanitizePreferences(
       {
         loveNotes: ["vanilla"],
         families: ["Warm/Sweet", "NotAFamily"],
+        avoidFamilies: ["Oud", "NotAFamily"],
+        requiredFamilies: ["Floral", "NotAFamily"],
         occasions: ["Daily", "NotAnOccasion"],
       },
       options
     );
 
     expect(result?.families).toEqual(["Warm/Sweet"]);
+    expect(result?.avoidFamilies).toEqual(["Oud"]);
+    expect(result?.requiredFamilies).toEqual(["Floral"]);
     expect(result?.occasions).toEqual(["Daily"]);
   });
 
@@ -72,6 +77,18 @@ describe("sanitizePreferences", () => {
       {
         loveNotes: ["vanilla"],
         requiredNotes: ["vanilla"],
+      },
+      options
+    );
+
+    expect(result).toBeNull();
+  });
+
+  it("rejects a save where one family sits in two buckets", () => {
+    const result = sanitizePreferences(
+      {
+        families: ["Floral"],
+        avoidFamilies: ["Floral"],
       },
       options
     );

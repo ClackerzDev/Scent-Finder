@@ -76,18 +76,19 @@ One front end, one engine:
 
 | Route | UI | API | Engine |
 | --- | --- | --- | --- |
-| `/match` | Four steps: love, avoid/allergy, occasion/season, budget/audience | `POST /api/recommendations` | `lib/recommendations/*` |
+| `/match` | Four steps: love, avoid, occasion/season, budget/audience | `POST /api/recommendations` | `lib/recommendations/*` |
 
 `/quiz` and `/quiz/*` now redirect to `/match` (307). `/finder` remains the
 catalog browser.
 
 The flow is anonymous and stateless: preferences live under one versioned
 `localStorage` key, are validated again on the server, and are never logged.
-Desired notes shape the ranking, dislikes lower a score, and allergy notes,
-must-includes, budget, and (opt-in) strict audience are hard filters. The
-scorer is `rules-v1`, and every result explains itself. Allergy filters only
-remove fragrances whose listed notes include a selected note; note lists are
-often incomplete, so a match is never a guarantee of safety.
+Loved notes and families shape the ranking. Avoided notes and families are hard
+exclusions; must-include notes and families, budget, and (opt-in) strict
+audience are hard requirements. The scorer is `rules-v2`. Every result explains
+itself, and shortlists are capped at ten results with a 20% relevance floor.
+Filters use the curated note and family tags on this site, not a manufacturer
+ingredient list, so a match is never a guarantee of safety.
 
 ## Catalog data
 

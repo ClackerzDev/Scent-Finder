@@ -294,8 +294,8 @@ tags                       occasion / season / vibe
 fragrance_tags
 users                      Better Auth tables
 user_preferences           budget, audience, performance targets
-user_note_preferences      love/like/neutral/dislike/allergy, required flag
-user_family_preferences
+user_note_preferences      loved / liked / avoided / required
+user_family_preferences    loved / avoided / required
 user_tag_preferences
 user_fragrance_feedback    wishlist / tried / owned + sentiment
 fragrance_submissions      phase 4 moderation queue
@@ -314,9 +314,8 @@ fragrance_notes(
 
 user_note_preferences(
   user_id, note_id,
-  sentiment,      -- love / like / neutral / dislike / allergy
+  sentiment,      -- love / like / avoid / required
   weight,         -- 1..5
-  is_required,    -- hard "must include"
   primary key (user_id, note_id)
 )
 ```
@@ -329,9 +328,10 @@ Rules:
   many families a fragrance belongs to, so the seed states the profile directly,
   ordered by weight. This supersedes the earlier "derive it" rule; revisit if the
   catalog grows large enough to need a scoring model.
-- Allergies are hard exclusions.
-- Required notes are hard requirements.
-- `dislike` can be a penalty or a hard exclusion; expose a user toggle. Default to a strong penalty.
+- Avoided notes and families are hard exclusions; required notes and families
+  are hard requirements. They are taste filters, not an allergy-safety check.
+- There is no soft dislike penalty in `rules-v2`: an explicit avoid is a hard
+  exclusion. Loved and liked entries shape the ranking.
 - Do not store preference arrays in JSONB. Normalize them for querying and analytics.
 - Add `pg_trgm` GIN indexes for perfume, brand, and note search.
 - Add B-tree indexes on every join-table foreign key.
@@ -357,8 +357,8 @@ Data sourcing:
 Hard filters:
 
 ```text
-allergy note present          -> exclude
-required note missing         -> exclude
+avoided note or family present -> exclude
+required note or family missing -> exclude
 price > budget max            -> exclude
 audience mismatch             -> exclude (if configured as strict)
 longevity/sillage below target-> exclude (if strict)
@@ -389,33 +389,33 @@ Implementation:
 - Return top 20 with match percentage and explanations.
 - Version the scoring algorithm so results are reproducible.
 
-Implemented as `rules-v1` (Phase 2, `lib/recommendations/score.ts`):
+Implemented as `rules-v2` (Phase 2.1, `lib/recommendations/score.ts`):
 
 ```text
-Hard filters: allergy present, required note missing, price > budget,
-              strict audience mismatch (unisex is always kept)
+Hard filters: avoided note or family present, required note or family missing,
+              price > budget, strict audience mismatch (unisex is always kept)
 Note score:   love ×3, required ×2.6, like ×1.6, multiplied by strength/5
               and ×1.25 when the note is dominant; divided by the total
               requested-note weight, capped at 1
-Avoid score:  1 − (sum of avoided-note strength factors / avoided count)
 Family:       0.65 × matched family weight share + 0.35 × matched/requested
 Occasion:     primary 1.0, secondary 0.85, absent 0; averaged over selections
 Season:       exact 1.0, all-season 0.65, opposite 0
 Performance:  1 − |level − target| / 2.5
-Weights:      notes 0.42, avoid 0.12, families 0.16, occasions 0.12,
+Weights:      notes 0.42, families 0.16, occasions 0.12,
               season 0.07, longevity 0.05, sillage 0.06
 ```
 
 Unanswered dimensions are omitted and the remaining weights are renormalized,
-so a shorter quiz is not penalized for questions it never asked. Results below
-20% are hidden, the displayed maximum is 99%, and at most 12 matches are
+so a shorter quiz is not penalized for questions it never asked. Avoided notes
+and families never score: they remove a candidate before ranking. Results below
+20% are hidden, the displayed maximum is 99%, and at most 10 matches are
 returned. Notes are matched by slug, never database id.
 
 Explainability examples:
 
 - "You love vanilla; this has vanilla in the base at 4/5."
-- "Matches your Office and Fall preferences."
-- "Excluded: contains oud, which you marked as an allergy."
+- "Includes your required family: Warm/Sweet."
+- "At ₱9,000, inside your ₱10,000 budget."
 
 Cold start:
 
@@ -1287,6 +1287,123 @@ one saved-answer shape.
 
 ---
 
+### 2026-12-16 — Phase 2.1 closeout: hard avoids, loss-aware migration, security
+
+**Goal:** Close the semantic and migration gaps in the consolidated `/match`
+flow before starting accounts: make avoids hard exclusions everywhere, fold
+the allergy bucket into ordinary avoids, preserve legacy saves until a new save
+is verified, and harden the public endpoint helpers.
+
+**Changed:**
+
+- `lib/recommendations/types.ts`, `input.ts`:
+  - added `avoidFamilies` and `requiredFamilies`; `families` stays a soft
+    loved-family signal;
+  - removed `allergyNotes` from the canonical contract and removed
+    `avoidedNotes` from match results;
+  - raised limits to accept valid legacy saves: love 10, like 8, avoid 16
+    (8 avoid + 8 allergy), required notes 5, and 5 each for loved, avoided,
+    and required families;
+  - notes and families are disjoint across all buckets, with duplicate
+    checks per bucket.
+- `lib/recommendations/score.ts`:
+  - scorer is now `rules-v2`; `MAX_MATCHES` is 10;
+  - hard excludes avoided notes and avoided families; requires all required
+    notes and families; budget and opt-in strict audience stay hard filters;
+  - removed the soft avoid dimension and penalty; a match can no longer
+    contain an avoided note or family;
+  - explanations include required families and budget; up to six reasons are
+    shown per card.
+- `lib/recommendations/migrate.ts`, `storage.ts`:
+  - rewritten migration covers quiz v1, match v1, and the previous
+    consolidated v2 envelope;
+  - old quiz family exclusions become `avoidFamilies`, must-have families and
+    notes become `requiredFamilies`/`requiredNotes`, and hard avoids win over
+    contradictory loved entries;
+  - `allergyNotes` from match v1/v2 are folded into `avoidNotes` without
+    truncating valid selections; a one-time notice flag is set only when
+    allergy notes actually moved;
+  - `savePreferences` reads the written envelope back before returning true
+    and removes superseded legacy keys only after that confirmation; an
+    in-place v2 upgrade also keeps the old value if the write fails.
+- `lib/recommendations/sanitize.ts`: reconciles the new family buckets against
+  the live catalog and drops the removed allergy field.
+- `app/api/recommendations/route.ts`, `lib/security/origin.ts`:
+  - extracted `isSameOrigin` and `clientKey` into a pure, tested helper;
+  - `X-Forwarded-Host` is no longer trusted for the origin check; a TLS proxy
+    must preserve the public `Host` header;
+  - unknown family slugs now return 422 alongside unknown note slugs;
+    existing 8 KB streaming cap, origin check, rate limit, `no-store`, and
+    `nosniff` remain.
+- `app/match/match-client.tsx`:
+  - removed the allergy bucket, tone, toggle, and warning;
+  - step 2 is now "What to avoid" with hard-exclusion note and family
+    controls;
+  - step 1 adds must-include family controls and keeps required families out
+    of the soft chip row;
+  - summary pills, exclusion labels, empty states, and the results disclaimer
+    use avoid/must-include wording and keep the manufacturer ingredient-list
+    and patch-test notice;
+  - a one-time notice explains that saved allergy selections moved to Avoid.
+- `vitest.config.mts`, `test/stubs/server-only.ts`: alias `server-only` for
+  unit tests so server helpers can be imported in Node.
+- Added `lib/security/origin.test.ts`, `lib/security/rate-limit.test.ts`, and
+  expanded recommendation tests for the new schema, migration shapes, failed
+  writes, read-back verification, hard avoids, required families, and the
+  10-result cap.
+- Updated `README.md` recommender section to `rules-v2` and the new filter
+  semantics.
+
+**Decisions:**
+
+- Avoid selections are ordinary hard taste exclusions, not an allergy or
+  safety guarantee. Indexed note/family tags are curated catalog data; users
+  are still told to check the manufacturer ingredient list and patch-test.
+- Legacy keys are never deleted before a canonical save is confirmed by
+  read-back. If storage refuses the write, the current visit still uses the
+  migrated selections and the old key remains for the next attempt.
+- Required families and notes are their own buckets, disjoint from loved and
+  avoided entries. Un-starring returns a family or note to the soft loved set
+  when there is room.
+- Host-header sanitization by the deployment proxy and a shared rate limiter
+  remain pre-public gates. CSP is still deferred.
+
+**Verification:**
+
+- `npm run lint`, `npm run typecheck`, `npm run test` (106 tests across 12
+  files), and `npm run build` (33 pages) pass.
+- Desktop `/match` pass: v2 save with `allergyNotes` upgraded in place, the
+  notice shown once and gone after reload, and the stored shape stripped the
+  old field. A clean four-step flow (Vanilla; must-include Warm/Sweet; avoid
+  Oud note and Oud family; Night Out / Cool weather; ₱20,000; Unisex) returned
+  10 results with `rules-v2`, excluded 14 scents with no Oud mentions, and
+  showed required-family and budget reasons. The saved object used the new
+  family buckets.
+- Mobile 390 px pass through headless Chrome CDP: `scrollWidth` equals 390,
+  the results grid is one 342 px column, 10 cards render, and the header
+  reports the same exclusion counts.
+- In-app browser pointer clicks repeatedly failed with
+  `DOM.getNodeForLocation`; the flow was driven with real keyboard
+  focus/Enter instead. The mobile pass used a headless Chrome CDP session at a
+  true 390 px viewport.
+- `npm audit` still reports the four moderate dev-only `drizzle-kit`
+  advisories; no forced upgrade was applied.
+
+**Known issues / follow-ups:**
+
+- Deployment proxy must preserve `Host` (not `X-Forwarded-Host`) for the
+  origin check to work behind TLS termination; verify in staging.
+- The 60/min limiter is per process and the client key trusts `X-Real-IP` /
+  `X-Forwarded-For`; add a shared limiter keyed by a trusted edge identity
+  before public traffic.
+- CSP remains deferred.
+- Final copy, catalog review of the 25 scents, and scoring weight review are
+  still owner decisions.
+
+**Next:** Phase 3 accounts and saved preferences on the canonical contract.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -1311,14 +1428,15 @@ Phase 2 follow-through:
 
 1. Review the `/match` copy, scoring weights, and the 20%/99% display choices
    with the owner before recommending anything publicly.
-2. Run a visual browser pass on `/match` at mobile and desktop widths, including
-   localStorage restore, empty results, and the allergy warning.
+2. Browser pass on `/match` is done at desktop and 390 px (Phase 2.1 entry);
+   repeat after major copy or layout changes.
 3. Delete the obsolete `backup-local-quiz` branch and the personal
    `dev-skurgee-phase2` branch once the shared `dev` branch is confirmed healthy.
 4. At deploy time, migrate and seed the Neon `production` branch, then verify
    the live catalog and `/api/recommendations`.
-5. Add a nonce-based CSP and a shared rate-limit store before the endpoint is
-   public (Phase 5).
+5. Before public traffic: confirm the deployment proxy preserves `Host`, add a
+   shared rate-limit store keyed by a trusted edge identity, and add a
+   nonce-based CSP (Phase 5).
 
 Phase 3 (accounts and saved preferences):
 
@@ -1327,9 +1445,10 @@ Phase 3 (accounts and saved preferences):
 2. Keep anonymous matching stateless. Save preferences and feedback only for
    signed-in users, behind an explicit user action.
 3. Reuse the canonical preference contract for saved briefs; do not create a
-   second storage shape.
+   second storage shape. Check auth ownership on every saved row.
 4. Keep auth secrets server-only and add a production callback URL before
    enabling sign-in.
+5. Decide the local-vs-account merge flow before shipping account saves.
 
 ---
 

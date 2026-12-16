@@ -35,10 +35,15 @@ export type AudiencePreference = "any" | Audience;
 export interface RecommendationPreferences {
   loveNotes: string[];
   likeNotes: string[];
+  /** Any match containing one of these notes is removed. */
   avoidNotes: string[];
-  allergyNotes: string[];
   requiredNotes: string[];
+  /** Broad family preference; a soft ranking signal. */
   families: NoteFamily[];
+  /** Any match whose curated profile includes one of these is removed. */
+  avoidFamilies: NoteFamily[];
+  /** Every match must include every one of these families. */
+  requiredFamilies: NoteFamily[];
   occasions: Occasion[];
   season: SeasonPreference;
   budgetPhp?: number;
@@ -107,10 +112,10 @@ export interface MatchedNote extends CandidateNote {
   kind: NoteMatchKind;
 }
 
-export type ExclusionReason = "allergy" | "required" | "budget" | "audience";
+export type ExclusionReason = "avoid" | "required" | "budget" | "audience";
 
 export interface ExclusionSummary {
-  allergy: number;
+  avoid: number;
   required: number;
   budget: number;
   audience: number;
@@ -122,7 +127,6 @@ export interface RecommendationMatch {
   matchPercent: number;
   reasons: string[];
   matchedNotes: MatchedNote[];
-  avoidedNotes: CandidateNote[];
 }
 
 export interface RecommendationResponse {

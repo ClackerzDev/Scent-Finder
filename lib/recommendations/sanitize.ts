@@ -47,9 +47,10 @@ export function sanitizePreferences(
     loveNotes,
     likeNotes: filterKnown(raw.likeNotes, knownNotes),
     avoidNotes: filterKnown(raw.avoidNotes, knownNotes),
-    allergyNotes: filterKnown(raw.allergyNotes, knownNotes),
     requiredNotes,
     families: filterKnown(raw.families, knownFamilies),
+    avoidFamilies: filterKnown(raw.avoidFamilies, knownFamilies),
+    requiredFamilies: filterKnown(raw.requiredFamilies, knownFamilies),
     occasions: filterKnown(raw.occasions, knownOccasions),
   });
 
@@ -69,6 +70,12 @@ export function sanitizePreferences(
     budgetPhp,
     families: parsed.data.families.filter((family): family is NoteFamily =>
       knownFamilies.has(family)
+    ),
+    avoidFamilies: parsed.data.avoidFamilies.filter(
+      (family): family is NoteFamily => knownFamilies.has(family)
+    ),
+    requiredFamilies: parsed.data.requiredFamilies.filter(
+      (family): family is NoteFamily => knownFamilies.has(family)
     ),
     occasions: parsed.data.occasions.filter((occasion): occasion is Occasion =>
       knownOccasions.has(occasion)

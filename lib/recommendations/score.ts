@@ -12,11 +12,12 @@ import type {
 } from "./types";
 
 /**
- * Rules-based scorer, version 1.
+ * Rules-based scorer, version 2.
  *
  * Design rules:
- * - Safety first: allergies, missing required notes, budget, and (optionally)
- *   audience are hard filters applied before any scoring.
+ * - Hard filters: avoided notes or families, missing required notes or
+ *   families, over-budget candidates, and (optionally) a strict audience
+ *   mismatch. Hard filters run before any scoring.
  * - Every score is a weighted average over the dimensions the user actually
  *   answered. Unanswered dimensions are omitted rather than scored as zero, so a
  *   short questionnaire is not punished for what it did not ask.
@@ -28,8 +29,8 @@ import type {
  * across versions later.
  */
 
-export const ALGORITHM_VERSION = "rules-v1";
-export const MAX_MATCHES = 12;
+export const ALGORITHM_VERSION = "rules-v2";
+export const MAX_MATCHES = 10;
 export const MAX_MATCH_PERCENT = 99;
 /** Hide noise: a result must clear this bar to appear in the shortlist. */
 export const MIN_MATCH_PERCENT = 20;
@@ -45,7 +46,6 @@ const NOTE_POINTS = {
 
 const WEIGHTS = {
   notes: 0.42,
-  avoid: 0.12,
   families: 0.16,
   occasions: 0.12,
   season: 0.07,
@@ -108,17 +108,25 @@ function exclusionReasons(
 ): ExclusionReason[] {
   const reasons: ExclusionReason[] = [];
 
-  if (noteMatches(candidate, preferences.allergyNotes).length > 0) {
-    reasons.push("allergy");
+  const avoidedNote =
+    preferences.avoidNotes.length > 0 &&
+    noteMatches(candidate, preferences.avoidNotes).length > 0;
+  const avoidedFamily =
+    preferences.avoidFamilies.length > 0 &&
+    candidate.families.some((family) =>
+      preferences.avoidFamilies.includes(family.name)
+    );
+  if (avoidedNote || avoidedFamily) {
+    reasons.push("avoid");
   }
 
-  const required = preferences.requiredNotes;
-  if (
-    required.length > 0 &&
-    required.some(
-      (slug) => !candidate.notes.some((note) => note.slug === slug)
-    )
-  ) {
+  const missingNote = preferences.requiredNotes.some(
+    (slug) => !candidate.notes.some((note) => note.slug === slug)
+  );
+  const missingFamily = preferences.requiredFamilies.some(
+    (family) => !candidate.families.some((entry) => entry.name === family)
+  );
+  if (missingNote || missingFamily) {
     reasons.push("required");
   }
 
@@ -202,8 +210,8 @@ function buildReasons(
   breakdown: {
     love: CandidateNote[];
     required: CandidateNote[];
+    requiredFamilies: NoteFamily[];
     like: CandidateNote[];
-    avoided: CandidateNote[];
     season: number | null;
     family: number | null;
     occasion: number | null;
@@ -242,22 +250,25 @@ function buildReasons(
     );
   }
 
+  if (breakdown.requiredFamilies.length > 0) {
+    reasons.push(
+      `Includes your required famil${breakdown.requiredFamilies.length === 1 ? "y" : "ies"}: ${formatList(
+        breakdown.requiredFamilies
+      )}.`
+    );
+  }
+
+  if (preferences.budgetPhp !== undefined) {
+    reasons.push(
+      `At ${formatPrice(candidate.pricePhp)}, inside your ${formatPrice(preferences.budgetPhp)} budget.`
+    );
+  }
+
   if (breakdown.like.length > 0) {
     reasons.push(
       `Also features ${formatList(
         breakdown.like.slice(0, 3).map((note) => note.name)
       )}, which you like.`
-    );
-  }
-
-  if (
-    breakdown.avoided.length > 0 &&
-    preferences.avoidNotes.length > 0
-  ) {
-    reasons.push(
-      `Contains ${formatList(
-        breakdown.avoided.map((note) => note.name)
-      )}, which you would rather avoid, so it ranks lower.`
     );
   }
 
@@ -304,22 +315,12 @@ function buildReasons(
     );
   }
 
-  if (preferences.budgetPhp !== undefined) {
-    reasons.push(
-      `At ${formatPrice(candidate.pricePhp)}, inside your ${formatPrice(preferences.budgetPhp)} budget.`
-    );
-  }
-
-  // Keep the card readable: the highest-signal reasons first, but never drop an
-  // avoid warning if one applies.
+  // Keep the card readable. Required-family, required-note, and budget
+  // reasons are built first, so trimming cannot hide why a hard filter passed.
   if (reasons.length === 0) {
     reasons.push("Closest overall fit for the preferences you shared.");
   }
-  if (reasons.length <= 6) return reasons;
-  const avoidReason = reasons.find((reason) => reason.includes("rather avoid"));
-  const trimmed = reasons.slice(0, 5);
-  if (avoidReason && !trimmed.includes(avoidReason)) trimmed.push(avoidReason);
-  return trimmed;
+  return reasons.slice(0, 6);
 }
 
 export function recommend(
@@ -327,7 +328,7 @@ export function recommend(
   preferences: RecommendationPreferences
 ): RecommendationResponse {
   const excluded: ExclusionSummary = {
-    allergy: 0,
+    avoid: 0,
     required: 0,
     budget: 0,
     audience: 0,
@@ -350,7 +351,6 @@ export function recommend(
     const love = noteMatches(candidate, preferences.loveNotes);
     const required = noteMatches(candidate, preferences.requiredNotes);
     const like = noteMatches(candidate, preferences.likeNotes);
-    const avoided = noteMatches(candidate, preferences.avoidNotes);
 
     const notePreferenceCount =
       preferences.loveNotes.length +
@@ -383,16 +383,6 @@ export function recommend(
         weight: WEIGHTS.notes,
         score: Math.min(1, earned / possible),
       });
-    }
-
-    if (preferences.avoidNotes.length > 0) {
-      const possible = preferences.avoidNotes.length;
-      const penalty = Math.min(
-        1,
-        avoided.reduce((sum, note) => sum + noteStrengthFactor(note), 0) /
-          possible
-      );
-      dimensions.push({ weight: WEIGHTS.avoid, score: 1 - penalty });
     }
 
     const family = familyScore(candidate, preferences.families);
@@ -449,6 +439,9 @@ export function recommend(
     const matchedFamilies = candidate.families
       .filter((entry) => wantedFamilies.has(entry.name))
       .map((entry) => entry.name);
+    const requiredFamilies = candidate.families
+      .filter((entry) => preferences.requiredFamilies.includes(entry.name))
+      .map((entry) => entry.name);
     const matchedOccasions = candidate.occasions.filter((entry) =>
       preferences.occasions.includes(entry)
     );
@@ -456,8 +449,8 @@ export function recommend(
     const reasons = buildReasons(candidate, preferences, {
       love,
       required,
+      requiredFamilies,
       like,
-      avoided,
       season,
       family,
       occasion,
@@ -483,7 +476,6 @@ export function recommend(
       matchPercent,
       reasons,
       matchedNotes,
-      avoidedNotes: avoided,
     });
     sortKeys.set(candidate.slug, [
       matchPercent,

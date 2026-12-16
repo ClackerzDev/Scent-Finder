@@ -7,15 +7,21 @@ import { NOTE_FAMILIES, OCCASIONS } from "../catalog/types";
  * The API is the authority: it validates the same schema and then checks that
  * every note slug exists in the published catalog. The client uses the base
  * schema to restore localStorage safely, and the request schema before submit.
+ *
+ * Notes and families are mutually exclusive across buckets. A hard avoid is
+ * never silently downgraded to a soft preference.
  */
 
 export const PREFERENCE_LIMITS = {
-  loveNotes: 8,
+  loveNotes: 10,
   likeNotes: 8,
-  avoidNotes: 8,
-  allergyNotes: 8,
+  // 16 covers the two previous saves (8 avoid + 8 allergy notes) without
+  // dropping a selection when the allergy bucket is folded into avoid.
+  avoidNotes: 16,
   requiredNotes: 5,
   families: 5,
+  avoidFamilies: 5,
+  requiredFamilies: 5,
   occasions: 4,
 } as const;
 
@@ -47,9 +53,16 @@ export const recommendationPreferencesSchema = z
     loveNotes: noteSlugList(PREFERENCE_LIMITS.loveNotes),
     likeNotes: noteSlugList(PREFERENCE_LIMITS.likeNotes),
     avoidNotes: noteSlugList(PREFERENCE_LIMITS.avoidNotes),
-    allergyNotes: noteSlugList(PREFERENCE_LIMITS.allergyNotes),
     requiredNotes: noteSlugList(PREFERENCE_LIMITS.requiredNotes),
     families: z.array(familySchema).max(PREFERENCE_LIMITS.families).default([]),
+    avoidFamilies: z
+      .array(familySchema)
+      .max(PREFERENCE_LIMITS.avoidFamilies)
+      .default([]),
+    requiredFamilies: z
+      .array(familySchema)
+      .max(PREFERENCE_LIMITS.requiredFamilies)
+      .default([]),
     occasions: z
       .array(occasionSchema)
       .max(PREFERENCE_LIMITS.occasions)
@@ -70,14 +83,15 @@ export const recommendationPreferencesSchema = z
   .superRefine((preferences, ctx) => {
     const duplicateChecks: {
       path: keyof typeof PREFERENCE_LIMITS;
-      values: string[];
+      values: readonly string[];
     }[] = [
       { path: "loveNotes", values: preferences.loveNotes },
       { path: "likeNotes", values: preferences.likeNotes },
       { path: "avoidNotes", values: preferences.avoidNotes },
-      { path: "allergyNotes", values: preferences.allergyNotes },
       { path: "requiredNotes", values: preferences.requiredNotes },
       { path: "families", values: preferences.families },
+      { path: "avoidFamilies", values: preferences.avoidFamilies },
+      { path: "requiredFamilies", values: preferences.requiredFamilies },
       { path: "occasions", values: preferences.occasions },
     ];
 
@@ -91,24 +105,44 @@ export const recommendationPreferencesSchema = z
       }
     }
 
-    const groups: { label: string; values: string[] }[] = [
+    const noteGroups: { label: string; values: readonly string[] }[] = [
       { label: "loved", values: preferences.loveNotes },
       { label: "liked", values: preferences.likeNotes },
       { label: "avoided", values: preferences.avoidNotes },
-      { label: "allergy", values: preferences.allergyNotes },
       { label: "required", values: preferences.requiredNotes },
     ];
 
-    for (let left = 0; left < groups.length; left += 1) {
-      for (let right = left + 1; right < groups.length; right += 1) {
-        const overlap = groups[left].values.filter((value) =>
-          groups[right].values.includes(value)
+    for (let left = 0; left < noteGroups.length; left += 1) {
+      for (let right = left + 1; right < noteGroups.length; right += 1) {
+        const overlap = noteGroups[left].values.filter((value) =>
+          noteGroups[right].values.includes(value)
         );
         if (overlap.length > 0) {
           ctx.addIssue({
             code: "custom",
             path: ["loveNotes"],
-            message: `A note cannot be both ${groups[left].label} and ${groups[right].label}.`,
+            message: `A note cannot be both ${noteGroups[left].label} and ${noteGroups[right].label}.`,
+          });
+        }
+      }
+    }
+
+    const familyGroups: { label: string; values: readonly string[] }[] = [
+      { label: "loved", values: preferences.families },
+      { label: "avoided", values: preferences.avoidFamilies },
+      { label: "required", values: preferences.requiredFamilies },
+    ];
+
+    for (let left = 0; left < familyGroups.length; left += 1) {
+      for (let right = left + 1; right < familyGroups.length; right += 1) {
+        const overlap = familyGroups[left].values.filter((value) =>
+          familyGroups[right].values.includes(value)
+        );
+        if (overlap.length > 0) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["families"],
+            message: `A family cannot be both ${familyGroups[left].label} and ${familyGroups[right].label}.`,
           });
         }
       }
@@ -128,7 +162,7 @@ export const recommendationRequestSchema = recommendationPreferencesSchema.refin
     preferences.sillage !== "any",
   {
     message:
-      "Choose at least one taste preference. Budget and avoid/allergy filters alone are not enough to rank fragrances.",
+      "Choose at least one taste preference. Budget and avoid filters alone are not enough to rank fragrances.",
     path: ["loveNotes"],
   }
 );

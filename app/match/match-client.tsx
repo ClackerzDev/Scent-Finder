@@ -20,7 +20,9 @@ import {
 } from "@/lib/recommendations/featured-notes";
 import { sanitizePreferences } from "@/lib/recommendations/sanitize";
 import {
+  clearAllergyMigrationNotice,
   clearPreferences,
+  hasAllergyMigrationNotice,
   savePreferences,
 } from "@/lib/recommendations/storage";
 import type {
@@ -40,18 +42,16 @@ import { useStoredPreferences } from "@/lib/recommendations/use-preferences";
  * The single matching flow.
  *
  * This is the beginner-friendly four-step interface from the old `/quiz`, now
- * backed by the canonical `rules-v1` engine in `lib/recommendations`. There is
+ * backed by the canonical `rules-v2` engine in `lib/recommendations`. There is
  * one preference shape, one scorer, one endpoint, and one localStorage key.
  */
 
 type View = "quiz" | "results";
-type NoteBucket = "avoidNotes" | "allergyNotes";
 
 const NOTE_BUCKETS = [
   "loveNotes",
   "likeNotes",
   "avoidNotes",
-  "allergyNotes",
   "requiredNotes",
 ] as const;
 
@@ -95,16 +95,17 @@ const SEASON_LABEL: Record<SeasonPreference, string> = {
 const FAMILY_HINT =
   "Fresh: citrus, green, clean · Warm/Sweet: vanilla, amber, spice · Floral: flowers · Woody/Musky: wood, skin, resin · Oud: smoky, resinous.";
 
-type Tone = "love" | "avoid" | "allergy";
+type Tone = "love" | "avoid";
 
 function emptyPreferences(): RecommendationPreferences {
   return {
     loveNotes: [],
     likeNotes: [],
     avoidNotes: [],
-    allergyNotes: [],
     requiredNotes: [],
     families: [],
+    avoidFamilies: [],
+    requiredFamilies: [],
     occasions: [],
     season: "any",
     audience: "any",
@@ -120,6 +121,7 @@ function hasTastePreference(preferences: RecommendationPreferences): boolean {
     preferences.likeNotes.length > 0 ||
     preferences.requiredNotes.length > 0 ||
     preferences.families.length > 0 ||
+    preferences.requiredFamilies.length > 0 ||
     preferences.occasions.length > 0 ||
     preferences.season !== "any" ||
     preferences.audience !== "any" ||
@@ -204,9 +206,6 @@ function toneClasses(tone: Tone, active: boolean): string {
   if (tone === "love") {
     return "border-champagne bg-champagne text-ink";
   }
-  if (tone === "allergy") {
-    return "border-amber-300 bg-amber-300 text-ink";
-  }
   return "border-bone/70 bg-bone/85 text-ink";
 }
 
@@ -255,9 +254,7 @@ function FeaturedNoteCards({
   const activeClass =
     tone === "love"
       ? "border-champagne/60 bg-champagne/[0.08]"
-      : tone === "allergy"
-        ? "border-amber-300/50 bg-amber-300/[0.07]"
-        : "border-bone/45 bg-bone/[0.07]";
+      : "border-bone/45 bg-bone/[0.07]";
 
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -350,9 +347,7 @@ function SelectedNoteChips({
   const activeClass =
     tone === "love"
       ? "border-champagne/40 bg-champagne/10 text-bone"
-      : tone === "allergy"
-        ? "border-amber-300/35 bg-amber-300/[0.08] text-bone"
-        : "border-bone/30 bg-bone/[0.08] text-bone";
+      : "border-bone/30 bg-bone/[0.08] text-bone";
 
   const featured = cards.flatMap((card) => {
     const { selectedCount, totalCount } = featuredSelectionState(card, slugs);
@@ -650,15 +645,26 @@ function SummaryPills({
     }))
   ).map((note) => note.label);
 
-  const pills: { label: string; tone: "love" | "must" | "avoid" | "allergy" | "meta" }[] = [
+  const pills: {
+    label: string;
+    tone: "love" | "must" | "avoid" | "meta";
+  }[] = [
     ...preferences.families.map((family) => ({
       label: family,
       tone: "love" as const,
     })),
     ...loved.map((label) => ({ label, tone: "love" as const })),
+    ...preferences.requiredFamilies.map((family) => ({
+      label: `Must: ${family}`,
+      tone: "must" as const,
+    })),
     ...preferences.requiredNotes.map((slug) => ({
       label: `Must: ${noteBySlug.get(slug)?.name ?? slug}`,
       tone: "must" as const,
+    })),
+    ...preferences.avoidFamilies.map((family) => ({
+      label: `Avoid: ${family}`,
+      tone: "avoid" as const,
     })),
   ];
 
@@ -681,18 +687,10 @@ function SummaryPills({
   });
   if (preferences.avoidNotes.length > 0) {
     pills.push({
-      label: `${preferences.avoidNotes.length} dislike${
+      label: `${preferences.avoidNotes.length} avoid note${
         preferences.avoidNotes.length === 1 ? "" : "s"
       }`,
       tone: "avoid",
-    });
-  }
-  if (preferences.allergyNotes.length > 0) {
-    pills.push({
-      label: `${preferences.allergyNotes.length} allerg${
-        preferences.allergyNotes.length === 1 ? "y" : "ies"
-      }`,
-      tone: "allergy",
     });
   }
 
@@ -703,11 +701,8 @@ function SummaryPills({
     if (tone === "must") {
       return "border-champagne bg-champagne text-ink";
     }
-    if (tone === "allergy") {
-      return "border-amber-300/50 bg-amber-300/10 text-amber-200";
-    }
     if (tone === "avoid") {
-      return "border-bone/25 bg-bone/[0.06] text-bone/60";
+      return "border-amber-300/35 bg-amber-300/[0.06] text-amber-100/80";
     }
     return "border-white/10 bg-white/[0.02] text-bone/60";
   };
@@ -840,16 +835,8 @@ function MatchCard({
         </div>
       ) : null}
 
-      {match.avoidedNotes.length > 0 ? (
-        <p className="relative mt-3 rounded-lg border border-amber-200/15 bg-amber-200/[0.04] px-3 py-2 text-[11px] leading-relaxed text-amber-100/70">
-          Includes{" "}
-          {match.avoidedNotes.map((note) => note.name).join(", ")}, which you
-          chose to avoid — ranked lower for it.
-        </p>
-      ) : null}
-
       <ul className="relative mt-4 space-y-1.5 text-xs leading-relaxed text-bone/60">
-        {match.reasons.slice(0, 5).map((reason) => (
+        {match.reasons.slice(0, 6).map((reason) => (
           <li key={reason} className="flex gap-2">
             <span
               aria-hidden
@@ -950,23 +937,19 @@ function MatchForm({
       initialPreferences.avoidNotes
     )
   );
-  const [showAllAllergy, setShowAllAllergy] = useState(() =>
-    hasNonFeaturedSelection(
-      resolveFeaturedNotes(options.notes),
-      initialPreferences.allergyNotes
-    )
-  );
   const [showMustHave, setShowMustHave] = useState(
-    initialPreferences.requiredNotes.length > 0
+    initialPreferences.requiredNotes.length > 0 ||
+      initialPreferences.requiredFamilies.length > 0
   );
   const [showPerformance, setShowPerformance] = useState(
     initialPreferences.longevity !== "any" ||
       initialPreferences.sillage !== "any"
   );
-  const [avoidBucket, setAvoidBucket] = useState<NoteBucket>("avoidNotes");
+  const [showMigrationNotice, setShowMigrationNotice] = useState(() =>
+    hasAllergyMigrationNotice()
+  );
   const [loveQuery, setLoveQuery] = useState("");
   const [avoidQuery, setAvoidQuery] = useState("");
-  const [allergyQuery, setAllergyQuery] = useState("");
   const headingRef = useRef<HTMLHeadingElement>(null);
   const lastStep = useRef(step);
 
@@ -985,6 +968,12 @@ function MatchForm({
     lastStep.current = step;
     headingRef.current?.focus();
   }, [step]);
+
+  useEffect(() => {
+    // The notice is one-time: the migration flag is cleared after the first
+    // client render, so reloading the page does not repeat it.
+    if (showMigrationNotice) clearAllergyMigrationNotice();
+  }, [showMigrationNotice]);
 
   const update = (patch: Partial<RecommendationPreferences>) =>
     setPreferences((current) => ({ ...current, ...patch }));
@@ -1021,16 +1010,7 @@ function MatchForm({
         };
       }
 
-      const limit =
-        bucket === "loveNotes"
-          ? PREFERENCE_LIMITS.loveNotes
-          : bucket === "likeNotes"
-            ? PREFERENCE_LIMITS.likeNotes
-            : bucket === "avoidNotes"
-              ? PREFERENCE_LIMITS.avoidNotes
-              : bucket === "allergyNotes"
-                ? PREFERENCE_LIMITS.allergyNotes
-                : PREFERENCE_LIMITS.requiredNotes;
+      const limit = PREFERENCE_LIMITS[bucket];
 
       if (list.length >= limit) return current;
 
@@ -1043,16 +1023,100 @@ function MatchForm({
     });
   };
 
+  /**
+   * Loved families are a soft signal. Must-include families move out of the
+   * soft bucket, and avoiding a family removes it from both loved buckets.
+   */
   const toggleFamily = (family: NoteFamily) => {
     setPreferences((current) => {
-      if (current.families.includes(family)) {
+      // A required family is controlled by the must-include toggle; clicking
+      // the soft chip must not silently remove the hard requirement.
+      if (current.requiredFamilies.includes(family)) return current;
+
+      const loved = current.families.includes(family);
+
+      if (loved) {
         return {
           ...current,
           families: current.families.filter((value) => value !== family),
+          requiredFamilies: current.requiredFamilies.filter(
+            (value) => value !== family
+          ),
         };
       }
-      if (current.families.length >= PREFERENCE_LIMITS.families) return current;
-      return { ...current, families: [...current.families, family] };
+
+      const lovedCount =
+        current.families.length + current.requiredFamilies.length;
+      if (lovedCount >= PREFERENCE_LIMITS.families) return current;
+
+      return {
+        ...current,
+        families: [...current.families, family],
+        avoidFamilies: current.avoidFamilies.filter(
+          (value) => value !== family
+        ),
+      };
+    });
+  };
+
+  const toggleRequiredFamily = (family: NoteFamily) => {
+    setPreferences((current) => {
+      if (current.requiredFamilies.includes(family)) {
+        return {
+          ...current,
+          requiredFamilies: current.requiredFamilies.filter(
+            (value) => value !== family
+          ),
+          families:
+            current.families.includes(family) ||
+            current.families.length >= PREFERENCE_LIMITS.families
+              ? current.families
+              : [...current.families, family],
+        };
+      }
+
+      const loved =
+        current.families.includes(family) ||
+        current.requiredFamilies.includes(family);
+      if (!loved) return current;
+      if (
+        current.requiredFamilies.length >=
+        PREFERENCE_LIMITS.requiredFamilies
+      ) {
+        return current;
+      }
+
+      return {
+        ...current,
+        families: current.families.filter((value) => value !== family),
+        requiredFamilies: [...current.requiredFamilies, family],
+      };
+    });
+  };
+
+  const toggleAvoidFamily = (family: NoteFamily) => {
+    setPreferences((current) => {
+      if (current.avoidFamilies.includes(family)) {
+        return {
+          ...current,
+          avoidFamilies: current.avoidFamilies.filter(
+            (value) => value !== family
+          ),
+        };
+      }
+
+      if (current.avoidFamilies.length >= PREFERENCE_LIMITS.avoidFamilies) {
+        return current;
+      }
+
+      return {
+        ...current,
+        avoidFamilies: [...current.avoidFamilies, family],
+        families: current.families.filter((value) => value !== family),
+        requiredFamilies: current.requiredFamilies.filter(
+          (value) => value !== family
+        ),
+      };
     });
   };
 
@@ -1093,12 +1157,7 @@ function MatchForm({
         };
       }
 
-      const limit =
-        bucket === "avoidNotes"
-          ? PREFERENCE_LIMITS.avoidNotes
-          : bucket === "allergyNotes"
-            ? PREFERENCE_LIMITS.allergyNotes
-            : PREFERENCE_LIMITS.loveNotes;
+      const limit = PREFERENCE_LIMITS[bucket];
 
       if (!canAddFeaturedSelection(card, current[bucket], limit)) {
         return current;
@@ -1126,13 +1185,11 @@ function MatchForm({
     setShowRestored(false);
     setShowAllLove(false);
     setShowAllAvoid(false);
-    setShowAllAllergy(false);
     setShowMustHave(false);
     setShowPerformance(false);
-    setAvoidBucket("avoidNotes");
+    setShowMigrationNotice(false);
     setLoveQuery("");
     setAvoidQuery("");
-    setAllergyQuery("");
   };
 
   const canContinue = step !== 0 || hasTastePreference(preferences);
@@ -1267,30 +1324,7 @@ function MatchForm({
   const noLimit = preferences.budgetPhp === undefined;
   const budgetMin = Math.max(1, options.priceMin);
   const budgetMax = Math.max(budgetMin, options.priceMax);
-  const activeAvoidConfig =
-    avoidBucket === "avoidNotes"
-      ? {
-          label: "Dislike",
-          max: PREFERENCE_LIMITS.avoidNotes,
-          query: avoidQuery,
-          setQuery: setAvoidQuery,
-          showAll: showAllAvoid,
-          setShowAll: setShowAllAvoid,
-          tone: "avoid" as Tone,
-          explanation:
-            "Dislikes lower a scent’s score. They never remove it.",
-        }
-      : {
-          label: "Allergy",
-          max: PREFERENCE_LIMITS.allergyNotes,
-          query: allergyQuery,
-          setQuery: setAllergyQuery,
-          showAll: showAllAllergy,
-          setShowAll: setShowAllAllergy,
-          tone: "allergy" as Tone,
-          explanation:
-            "Allergies are hard exclusions: any fragrance listing one of these notes is removed. Note lists can be incomplete, so this is never a guarantee of safety.",
-        };
+  const avoidMax = PREFERENCE_LIMITS.avoidNotes;
 
   return (
     <main className="mx-auto w-full max-w-3xl px-6 py-12 md:px-10 md:py-16">
@@ -1304,8 +1338,8 @@ function MatchForm({
           <span className="block text-champagne">taste.</span>
         </h1>
         <p className="mt-5 max-w-xl text-sm leading-[1.75] text-bone/55">
-          Four short questions. Loved notes shape the ranking, dislikes lower a
-          score, and allergies and must-includes are hard filters. Every match
+          Four short questions. Loved notes shape the ranking, avoids are hard
+          exclusions, and must-includes are hard requirements. Every match
           explains itself.
         </p>
       </header>
@@ -1350,6 +1384,26 @@ function MatchForm({
           >
             Clear saved answers
           </button>
+        </div>
+      ) : null}
+
+      {showMigrationNotice ? (
+        <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="max-w-lg text-[11px] leading-relaxed text-bone/55">
+              Your saved allergy selections now sit in{" "}
+              <span className="text-bone">Avoid</span>. They are treated as
+              ordinary taste exclusions, not an ingredient or safety check, so
+              review them on the next step.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowMigrationNotice(false)}
+              className="text-[10px] uppercase tracking-[0.16em] text-bone/50 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+            >
+              Got it
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -1406,17 +1460,61 @@ function MatchForm({
                 {FAMILY_HINT}
               </p>
               <div className="flex flex-wrap gap-2">
-                {options.families.map((family) => (
-                  <Chip
-                    key={family}
-                    tone="love"
-                    active={preferences.families.includes(family)}
-                    onClick={() => toggleFamily(family)}
-                  >
-                    {family}
-                  </Chip>
-                ))}
+                {options.families
+                  .filter(
+                    (family) => !preferences.requiredFamilies.includes(family)
+                  )
+                  .map((family) => (
+                    <Chip
+                      key={family}
+                      tone="love"
+                      active={preferences.families.includes(family)}
+                      onClick={() => toggleFamily(family)}
+                    >
+                      {family}
+                    </Chip>
+                  ))}
               </div>
+
+              {preferences.families.length > 0 ||
+              preferences.requiredFamilies.length > 0 ? (
+                <div className="mt-5">
+                  <p className="text-[10px] uppercase tracking-[0.26em] text-bone/45">
+                    Make one a must-include
+                  </p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-bone/45">
+                    Optional. Every result must carry this family. A
+                    must-include family is no longer counted as a soft loved
+                    family.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[
+                      ...new Set([
+                        ...preferences.families,
+                        ...preferences.requiredFamilies,
+                      ]),
+                    ].map((family) => {
+                      const active =
+                        preferences.requiredFamilies.includes(family);
+                      const atLimit =
+                        preferences.requiredFamilies.length >=
+                          PREFERENCE_LIMITS.requiredFamilies &&
+                        !active;
+                      return (
+                        <Chip
+                          key={family}
+                          tone="love"
+                          active={active}
+                          disabled={atLimit}
+                          onClick={() => toggleRequiredFamily(family)}
+                        >
+                          {active ? `Must: ${family}` : family}
+                        </Chip>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
             </fieldset>
 
             <div className="mt-7 border-t border-white/[0.07] pt-6">
@@ -1464,10 +1562,12 @@ function MatchForm({
                 className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.22em] text-bone/60 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
               >
                 Advanced · must-include
-                {preferences.requiredNotes.length > 0 ? (
+                {preferences.requiredNotes.length > 0 ||
+                preferences.requiredFamilies.length > 0 ? (
                   <span className="text-champagne">
-                    {preferences.requiredNotes.length}/
-                    {PREFERENCE_LIMITS.requiredNotes}
+                    {preferences.requiredNotes.length +
+                      preferences.requiredFamilies.length}{" "}
+                    set
                   </span>
                 ) : null}
                 <span aria-hidden className="text-sm leading-none">
@@ -1507,48 +1607,12 @@ function MatchForm({
               tabIndex={-1}
               className="text-[clamp(1.6rem,3vw,2.2rem)] font-bold uppercase leading-none tracking-[-0.03em] focus:outline-none"
             >
-              What to keep away
+              What to avoid
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-bone/55">
-              Separate taste from safety. Dislikes only lower a score; allergies
-              remove a fragrance entirely.
-            </p>
-
-            <div className="mt-6 flex flex-wrap gap-2">
-              <button
-                type="button"
-                aria-pressed={avoidBucket === "avoidNotes"}
-                onClick={() => setAvoidBucket("avoidNotes")}
-                className={`rounded-full border px-4 py-2 text-xs transition ${
-                  avoidBucket === "avoidNotes"
-                    ? "border-bone/70 bg-bone/85 text-ink"
-                    : "border-white/15 text-bone/65 hover:border-white/35 hover:text-bone"
-                }`}
-              >
-                Dislike
-                <span className="ml-2 text-[9px] uppercase tracking-[0.14em] opacity-60">
-                  ranks lower
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={avoidBucket === "allergyNotes"}
-                onClick={() => setAvoidBucket("allergyNotes")}
-                className={`rounded-full border px-4 py-2 text-xs transition ${
-                  avoidBucket === "allergyNotes"
-                    ? "border-amber-300 bg-amber-300 text-ink"
-                    : "border-white/15 text-bone/65 hover:border-white/35 hover:text-bone"
-                }`}
-              >
-                Allergy
-                <span className="ml-2 text-[9px] uppercase tracking-[0.14em] opacity-60">
-                  removed
-                </span>
-              </button>
-            </div>
-
-            <p className="mt-3 text-[11px] leading-relaxed text-bone/50">
-              {activeAvoidConfig.explanation}
+              Avoids are hard exclusions. Any fragrance whose curated notes or
+              families include one of these is removed before ranking, never
+              just scored lower.
             </p>
 
             <fieldset className="mt-7">
@@ -1556,54 +1620,53 @@ function MatchForm({
                 Everyday notes
               </legend>
               <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
-                Optional. You can select up to {activeAvoidConfig.max} notes.
+                Optional. You can select up to {avoidMax} notes. Matching
+                fragrances are removed from the results.
               </p>
               <FeaturedNoteCards
                 cards={featuredCards}
-                selected={preferences[avoidBucket]}
-                tone={activeAvoidConfig.tone}
-                maxSelected={activeAvoidConfig.max}
-                onToggle={(card) => toggleFeatured(avoidBucket, card)}
+                selected={preferences.avoidNotes}
+                tone="avoid"
+                maxSelected={avoidMax}
+                onToggle={(card) => toggleFeatured("avoidNotes", card)}
               />
             </fieldset>
 
             <SelectedNoteChips
-              slugs={preferences[avoidBucket]}
+              slugs={preferences.avoidNotes}
               noteBySlug={noteBySlug}
               cards={featuredCards}
-              tone={activeAvoidConfig.tone}
-              onRemove={(slug) => toggleNote(avoidBucket, slug)}
-              onRemoveGroup={(card) => toggleFeatured(avoidBucket, card)}
+              tone="avoid"
+              onRemove={(slug) => toggleNote("avoidNotes", slug)}
+              onRemoveGroup={(card) => toggleFeatured("avoidNotes", card)}
             />
 
             <div className="mt-7 border-t border-white/[0.07] pt-6">
               <button
                 type="button"
-                aria-expanded={activeAvoidConfig.showAll}
+                aria-expanded={showAllAvoid}
                 aria-controls="avoid-note-panel"
-                onClick={() =>
-                  activeAvoidConfig.setShowAll((current) => !current)
-                }
+                onClick={() => setShowAllAvoid((current) => !current)}
                 className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.22em] text-bone/60 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
               >
-                {activeAvoidConfig.showAll
+                {showAllAvoid
                   ? "Hide the full note list"
                   : `Browse all ${options.notes.length} notes`}
                 <span aria-hidden className="text-sm leading-none">
-                  {activeAvoidConfig.showAll ? "\u2212" : "+"}
+                  {showAllAvoid ? "\u2212" : "+"}
                 </span>
               </button>
 
-              {activeAvoidConfig.showAll ? (
+              {showAllAvoid ? (
                 <div id="avoid-note-panel" className="mt-4">
                   <NotePicker
                     notes={options.notes}
-                    selected={preferences[avoidBucket]}
-                    tone={activeAvoidConfig.tone}
-                    query={activeAvoidConfig.query}
-                    onQueryChange={activeAvoidConfig.setQuery}
-                    onToggle={(slug) => toggleNote(avoidBucket, slug)}
-                    maxSelected={activeAvoidConfig.max}
+                    selected={preferences.avoidNotes}
+                    tone="avoid"
+                    query={avoidQuery}
+                    onQueryChange={setAvoidQuery}
+                    onToggle={(slug) => toggleNote("avoidNotes", slug)}
+                    maxSelected={avoidMax}
                     idPrefix="avoid"
                   />
                 </div>
@@ -1614,16 +1677,33 @@ function MatchForm({
               )}
             </div>
 
-            {preferences.allergyNotes.length > 0 ? (
-              <p className="mt-6 rounded-xl border border-amber-300/25 bg-amber-300/[0.06] px-4 py-3 text-[11px] leading-relaxed text-amber-100/80">
-                {preferences.allergyNotes.length} allergy note
-                {preferences.allergyNotes.length === 1 ? "" : "s"} will remove
-                any fragrance that lists{" "}
-                {preferences.allergyNotes.length === 1 ? "it" : "them"}.
-                Ingredient lists can be incomplete, so this is not a guarantee
-                of safety.
+            <fieldset className="mt-7 border-t border-white/[0.07] pt-6">
+              <legend className="mb-3 text-[10px] uppercase tracking-[0.26em] text-bone/55">
+                Or avoid a broader family
+              </legend>
+              <p className="mb-3 text-[11px] leading-relaxed text-bone/45">
+                Optional. Any fragrance tagged with an avoided family is
+                removed, up to {PREFERENCE_LIMITS.avoidFamilies} families.
               </p>
-            ) : null}
+              <div className="flex flex-wrap gap-2">
+                {options.families.map((family) => (
+                  <Chip
+                    key={family}
+                    tone="avoid"
+                    active={preferences.avoidFamilies.includes(family)}
+                    onClick={() => toggleAvoidFamily(family)}
+                  >
+                    {family}
+                  </Chip>
+                ))}
+              </div>
+            </fieldset>
+
+            <p className="mt-6 rounded-xl border border-white/10 bg-white/[0.02] px-4 py-3 text-[11px] leading-relaxed text-bone/50">
+              Avoids use the curated note and family tags on this site, not a
+              manufacturer ingredient list. They are a taste filter, not an
+              allergy or safety check.
+            </p>
           </section>
         ) : null}
 
@@ -1938,8 +2018,8 @@ function ResultsView({
 
   const excludedParts = (
     [
-      ["allergies", excluded.allergy],
-      ["required notes", excluded.required],
+      ["avoids", excluded.avoid],
+      ["must-includes", excluded.required],
       ["budget", excluded.budget],
       ["audience", excluded.audience],
     ] as const
@@ -2018,8 +2098,8 @@ function ResultsView({
           </h2>
           <p className="mx-auto mt-3 max-w-md text-sm leading-relaxed text-bone/55">
             {excluded.total >= result.totalCandidates
-              ? "Try removing a must-include, raising the budget, or loosening a strict audience setting. Allergy exclusions should stay as they are."
-              : "Add another loved note, widen a family or season choice, or raise the budget. Allergy exclusions should stay as they are."}
+              ? "Try removing a must-include, raising the budget, or loosening a strict audience setting. Avoids are hard exclusions, so keep them as they are unless your taste has changed."
+              : "Add another loved note, widen a family or season choice, or raise the budget. Avoids are hard exclusions, so keep them as they are unless your taste has changed."}
           </p>
           <div className="mt-7 flex flex-wrap justify-center gap-4">
             <button
@@ -2088,12 +2168,13 @@ function ResultsView({
       </div>
 
       <p className="mt-8 border-t border-white/[0.07] pt-6 text-[11px] leading-relaxed text-bone/45">
-        Allergy filters only remove fragrances whose listed notes include a note
-        you selected. Fragrance note lists are often incomplete, and
-        &ldquo;fragrance&rdquo; ingredients are not fully disclosed. Never treat a
-        match as allergen-free — check the manufacturer&apos;s ingredient list and
-        patch-test first. Match percentages describe fit with your answers, not a
-        universal ranking, and prices are indicative estimates.
+        Avoid and must-include filters use the curated notes and families on
+        this site. Fragrance note lists are often incomplete, and
+        &ldquo;fragrance&rdquo; ingredients are not fully disclosed. A match is
+        never a guarantee of being allergen-free — check the manufacturer&apos;s
+        ingredient list and patch-test first. Match percentages describe fit
+        with your answers, not a universal ranking, and prices are indicative
+        estimates.
       </p>
     </main>
   );

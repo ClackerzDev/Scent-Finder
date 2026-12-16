@@ -5,6 +5,7 @@ import {
 } from "@/lib/dal/recommendations";
 import { recommendationRequestSchema } from "@/lib/recommendations/input";
 import { recommend } from "@/lib/recommendations/score";
+import { clientKey, isSameOrigin } from "@/lib/security/origin";
 import { rateLimit } from "@/lib/security/rate-limit";
 
 /**
@@ -29,15 +30,6 @@ function json(
       ...init.headers,
     },
   });
-}
-
-function clientKey(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return request.headers.get("x-real-ip") ?? "unknown";
 }
 
 async function readBody(request: Request, limit: number): Promise<string> {
@@ -69,29 +61,17 @@ async function readBody(request: Request, limit: number): Promise<string> {
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-function sameOrigin(request: Request): boolean {
-  const origin = request.headers.get("origin");
-  if (!origin) return true; // Non-browser clients such as curl.
-
-  const host =
-    request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ??
-    request.headers.get("host");
-
-  if (!host) return false;
-
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
-
 export async function POST(request: Request): Promise<NextResponse> {
-  if (!sameOrigin(request)) {
+  if (
+    !isSameOrigin(
+      request.headers.get("origin"),
+      request.headers.get("host")
+    )
+  ) {
     return json({ error: "forbidden_origin" }, { status: 403 });
   }
 
-  const limit = rateLimit(clientKey(request));
+  const limit = rateLimit(clientKey(request.headers));
   if (!limit.allowed) {
     return json(
       { error: "rate_limited" },
@@ -162,27 +142,38 @@ export async function POST(request: Request): Promise<NextResponse> {
   ]);
 
   // Slugs are stable across reseeds, but an old save or a hand-crafted request
-  // may name a note that no longer exists. Reject instead of silently ignoring
-  // it, because a silently dropped allergy would be unsafe.
+  // may name a note or family that no longer exists. Reject instead of silently
+  // ignoring it: a dropped hard avoid would change the result set without the
+  // user seeing it.
   const knownNotes = new Set(options.notes.map((note) => note.slug));
+  const knownFamilies = new Set(options.families);
   const unknownNotes = [
     ...new Set(
       [
         ...preferences.loveNotes,
         ...preferences.likeNotes,
         ...preferences.avoidNotes,
-        ...preferences.allergyNotes,
         ...preferences.requiredNotes,
       ].filter((slug) => !knownNotes.has(slug))
     ),
   ];
+  const unknownFamilies = [
+    ...new Set(
+      [
+        ...preferences.families,
+        ...preferences.avoidFamilies,
+        ...preferences.requiredFamilies,
+      ].filter((family) => !knownFamilies.has(family))
+    ),
+  ];
 
-  if (unknownNotes.length > 0) {
+  if (unknownNotes.length > 0 || unknownFamilies.length > 0) {
     return json(
       {
         error:
-          "Some selected notes are no longer in the catalog. Refresh the page and pick again.",
+          "Some selected notes or families are no longer in the catalog. Refresh the page and pick again.",
         unknownNotes,
+        unknownFamilies,
       },
       { status: 422 }
     );

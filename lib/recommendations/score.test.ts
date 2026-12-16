@@ -3,7 +3,12 @@ import type {
   RecommendationCandidate,
   RecommendationPreferences,
 } from "./types";
-import { MAX_MATCH_PERCENT, recommend } from "./score";
+import {
+  ALGORITHM_VERSION,
+  MAX_MATCHES,
+  MAX_MATCH_PERCENT,
+  recommend,
+} from "./score";
 
 const notes = {
   vanilla: {
@@ -43,9 +48,10 @@ function preferences(
     loveNotes: [],
     likeNotes: [],
     avoidNotes: [],
-    allergyNotes: [],
     requiredNotes: [],
     families: [],
+    avoidFamilies: [],
+    requiredFamilies: [],
     occasions: [],
     season: "any",
     audience: "any",
@@ -141,11 +147,11 @@ describe("recommend", () => {
     );
   });
 
-  it("hard-excludes any fragrance containing an allergy note", () => {
+  it("hard-excludes any fragrance containing an avoided note", () => {
     const response = recommend([warmVanilla, freshDay, softVanilla], {
       ...preferences({
         loveNotes: ["vanilla"],
-        allergyNotes: ["bergamot"],
+        avoidNotes: ["bergamot"],
       }),
     });
 
@@ -153,9 +159,39 @@ describe("recommend", () => {
       "Vanilla Nights",
     ]);
     expect(response.excluded).toMatchObject({
-      allergy: 2,
+      avoid: 2,
       total: 2,
     });
+  });
+
+  it("hard-excludes any fragrance whose curated profile has an avoided family", () => {
+    const oud = candidate({
+      id: 8,
+      name: "Oud Vanilla",
+      families: [
+        { name: "Oud", weight: 5 },
+        { name: "Warm/Sweet", weight: 2 },
+      ],
+      notes: [notes.vanilla],
+    });
+    const clean = candidate({
+      id: 9,
+      name: "Clean Vanilla",
+      families: [{ name: "Warm/Sweet", weight: 5 }],
+      notes: [notes.vanilla],
+    });
+
+    const response = recommend([oud, clean], {
+      ...preferences({
+        loveNotes: ["vanilla"],
+        avoidFamilies: ["Oud"],
+      }),
+    });
+
+    expect(response.results.map((result) => result.fragrance.name)).toEqual([
+      "Clean Vanilla",
+    ]);
+    expect(response.excluded).toMatchObject({ avoid: 1, total: 1 });
   });
 
   it("hard-excludes fragrances missing a required note", () => {
@@ -166,6 +202,36 @@ describe("recommend", () => {
     expect(response.results.map((result) => result.fragrance.name)).toEqual([
       "Vanilla Nights",
       "Vanilla Light",
+    ]);
+    expect(response.excluded.required).toBe(1);
+  });
+
+  it("hard-excludes fragrances missing a required family", () => {
+    const oud = candidate({
+      id: 10,
+      name: "Oud Vanilla",
+      families: [
+        { name: "Oud", weight: 5 },
+        { name: "Warm/Sweet", weight: 2 },
+      ],
+      notes: [notes.vanilla],
+    });
+    const clean = candidate({
+      id: 11,
+      name: "Clean Vanilla",
+      families: [{ name: "Warm/Sweet", weight: 5 }],
+      notes: [notes.vanilla],
+    });
+
+    const response = recommend([oud, clean], {
+      ...preferences({
+        loveNotes: ["vanilla"],
+        requiredFamilies: ["Oud"],
+      }),
+    });
+
+    expect(response.results.map((result) => result.fragrance.name)).toEqual([
+      "Oud Vanilla",
     ]);
     expect(response.excluded.required).toBe(1);
   });
@@ -196,7 +262,7 @@ describe("recommend", () => {
     expect(response.excluded.audience).toBe(1);
   });
 
-  it("does not treat avoided notes as hard exclusions, only as a penalty", () => {
+  it("does not score avoided notes; they are removed before ranking", () => {
     const heavy = candidate({
       id: 4,
       name: "Vanilla + Musk",
@@ -214,11 +280,16 @@ describe("recommend", () => {
       ...preferences({ loveNotes: ["vanilla"], avoidNotes: ["musk"] }),
     });
 
-    expect(response.results[0].fragrance.name).toBe("Clean Vanilla");
-    expect(response.results[1].avoidedNotes.map((note) => note.name)).toEqual([
-      "Musk",
+    expect(response.results.map((result) => result.fragrance.name)).toEqual([
+      "Clean Vanilla",
     ]);
-    expect(response.excluded.total).toBe(0);
+    expect(response.excluded).toEqual({
+      avoid: 1,
+      required: 0,
+      budget: 0,
+      audience: 0,
+      total: 1,
+    });
   });
 
   it("gives all-season scents partial season credit", () => {
@@ -234,6 +305,7 @@ describe("recommend", () => {
       ...preferences({
         loveNotes: ["vanilla"],
         requiredNotes: ["amber"],
+        requiredFamilies: ["Warm/Sweet"],
         families: ["Warm/Sweet"],
         occasions: ["Night Out"],
         season: "cool",
@@ -245,6 +317,7 @@ describe("recommend", () => {
     expect(match.matchPercent).toBeLessThanOrEqual(MAX_MATCH_PERCENT);
     expect(match.reasons.join(" ")).toContain("Vanilla");
     expect(match.reasons.join(" ")).toContain("required note: Amber");
+    expect(match.reasons.join(" ")).toContain("required family: Warm/Sweet");
     expect(match.reasons.join(" ")).toContain("Night Out");
     expect(match.reasons.join(" ")).toContain("₱9,000");
     expect(match.matchedNotes.map((note) => note.kind)).toEqual(
@@ -289,13 +362,13 @@ describe("recommend", () => {
 
     const response = recommend([excludedTwice], {
       ...preferences({
-        allergyNotes: ["bergamot"],
+        avoidNotes: ["bergamot"],
         budgetPhp: 5000,
       }),
     });
 
     expect(response.excluded).toEqual({
-      allergy: 1,
+      avoid: 1,
       required: 0,
       budget: 1,
       audience: 0,
@@ -311,6 +384,31 @@ describe("recommend", () => {
     expect(response.results.map((result) => result.fragrance.name)).toEqual([
       "Vanilla Nights",
     ]);
+  });
+
+  it("returns at most ten ranked results", () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      candidate({
+        id: 20 + index,
+        name: `Vanilla Clone ${String(index + 1).padStart(2, "0")}`,
+        pricePhp: 5000 + index,
+        notes: [notes.vanilla],
+      })
+    );
+
+    const response = recommend(many, {
+      ...preferences({ loveNotes: ["vanilla"] }),
+    });
+
+    expect(response.results).toHaveLength(MAX_MATCHES);
+    expect(MAX_MATCHES).toBe(10);
+  });
+
+  it("reports the rules-v2 algorithm version", () => {
+    expect(recommend([], preferences()).algorithmVersion).toBe(
+      ALGORITHM_VERSION
+    );
+    expect(ALGORITHM_VERSION).toBe("rules-v2");
   });
 
   it("returns an empty result set for an empty catalog", () => {
