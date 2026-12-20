@@ -1661,7 +1661,7 @@ function MatchForm({
         </p>
       </header>
 
-      {accountPanel}
+      <div className="hidden md:block">{accountPanel}</div>
 
       <div className="mt-10">
         <div className="flex items-center justify-between gap-4">
@@ -2310,6 +2310,8 @@ function MatchForm({
         </div>
       </form>
 
+      <div className="md:hidden">{accountPanel}</div>
+
       <p className="mt-6 text-[11px] leading-relaxed text-bone/40">
         Matching works without an account. Your answers stay in this browser
         unless you sign in and choose Save to account. You can start over at
@@ -2374,7 +2376,7 @@ function ResultsView({
         </p>
       </header>
 
-      {accountPanel}
+      <div className="hidden md:block">{accountPanel}</div>
 
       <section
         aria-labelledby="brief-heading"
@@ -2490,6 +2492,8 @@ function ResultsView({
           Open the finder
         </Link>
       </div>
+
+      <div className="md:hidden">{accountPanel}</div>
 
       <p className="mt-8 border-t border-white/[0.07] pt-6 text-[11px] leading-relaxed text-bone/45">
         Avoid and must-include filters use the curated notes and families on

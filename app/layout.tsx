@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import Link from "next/link";
+import { SiteNav } from "@/components/site-nav";
 import "./globals.css";
 
 const archivo = localFont({
@@ -36,42 +37,7 @@ export default function RootLayout({
         className={`${archivo.className} flex min-h-screen flex-col bg-ink text-bone`}
       >
         {/* Shared Navigation Bar */}
-        <nav className="relative z-50 border-b border-white/[0.06]">
-          <div className="mx-auto flex h-20 w-full max-w-[1440px] items-center justify-between px-6 md:px-10">
-            <Link
-              href="/"
-              className="text-[11px] font-semibold uppercase tracking-[0.28em] text-bone/90 transition hover:text-bone md:text-[12px] md:tracking-[0.34em]"
-            >
-              Scent Match<span className="text-champagne">.</span>
-            </Link>
-            <div className="flex items-center gap-4 sm:gap-6 md:gap-9">
-              <Link
-                href="/#how-it-works"
-                className="hidden whitespace-nowrap text-[9px] uppercase tracking-[0.2em] text-bone/55 transition hover:text-bone sm:inline md:text-[10px] md:tracking-[0.24em]"
-              >
-                How it works
-              </Link>
-              <Link
-                href="/finder"
-                className="whitespace-nowrap text-[9px] uppercase tracking-[0.16em] text-bone/55 transition hover:text-bone sm:tracking-[0.2em] md:text-[10px] md:tracking-[0.24em]"
-              >
-                Finder
-              </Link>
-              <Link
-                href="/match"
-                className="whitespace-nowrap border-b border-champagne/60 pb-1 text-[10px] uppercase tracking-[0.18em] text-bone transition hover:border-champagne sm:tracking-[0.24em]"
-              >
-                Match
-              </Link>
-              <Link
-                href="/account"
-                className="whitespace-nowrap text-[9px] uppercase tracking-[0.16em] text-bone/55 transition hover:text-bone sm:tracking-[0.2em] md:text-[10px] md:tracking-[0.24em]"
-              >
-                Account
-              </Link>
-            </div>
-          </div>
-        </nav>
+        <SiteNav />
 
         {/* Active Page Content */}
         <div className="flex-1">{children}</div>

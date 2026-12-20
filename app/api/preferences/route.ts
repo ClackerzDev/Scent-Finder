@@ -17,6 +17,9 @@ import { rateLimit } from "@/lib/security/rate-limit";
  *   id is never read from the request body or query string.
  * - Anonymous visitors get 401 and never touch the saved-brief tables; the
  *   public matching endpoint remains stateless.
+ * - Signed-in accounts must have a verified email (403 otherwise). This is
+ *   checked on every method so an unverified session cannot read, write, or
+ *   delete a saved brief even if its UI is bypassed.
  * - The request and response use the same canonical `RecommendationPreferences`
  *   shape as `/match` and `/api/recommendations`.
  */
@@ -81,6 +84,9 @@ export async function GET(request: Request): Promise<NextResponse> {
   if (!user) {
     return json({ error: "unauthorized" }, { status: 401 });
   }
+  if (!user.emailVerified) {
+    return json({ error: "email_not_verified" }, { status: 403 });
+  }
 
   try {
     const saved = await getSavedPreferences(user.id);
@@ -114,6 +120,9 @@ export async function PUT(request: Request): Promise<NextResponse> {
 
   if (!user) {
     return json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (!user.emailVerified) {
+    return json({ error: "email_not_verified" }, { status: 403 });
   }
 
   const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
@@ -199,9 +208,9 @@ export async function DELETE(request: Request): Promise<NextResponse> {
   const limited = checkRateLimit(request);
   if (limited) return limited;
 
-  let userId: string | null;
+  let user;
   try {
-    userId = (await getSessionUser(request.headers))?.id ?? null;
+    user = await getSessionUser(request.headers);
   } catch (error) {
     console.error(
       "[preferences] failed to resolve session:",
@@ -210,12 +219,15 @@ export async function DELETE(request: Request): Promise<NextResponse> {
     return json({ error: "auth_unavailable" }, { status: 503 });
   }
 
-  if (!userId) {
+  if (!user) {
     return json({ error: "unauthorized" }, { status: 401 });
+  }
+  if (!user.emailVerified) {
+    return json({ error: "email_not_verified" }, { status: 403 });
   }
 
   try {
-    await deleteUserPreferences(userId);
+    await deleteUserPreferences(user.id);
     return json({ ok: true });
   } catch (error) {
     console.error(

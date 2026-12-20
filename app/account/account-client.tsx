@@ -190,6 +190,13 @@ function formatSavedAt(iso: string): string {
   }
 }
 
+function isAdminUser(user: unknown): boolean {
+  // `role` is exposed on the session only so admins see a dashboard link.
+  // Every admin page and API re-checks the database; this is never trusted.
+  if (typeof user !== "object" || user === null) return false;
+  return (user as { role?: unknown }).role === "admin";
+}
+
 export function AccountClient({ options }: { options: RecommendationOptions }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -226,6 +233,18 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
   const [briefBusy, setBriefBusy] = useState<"none" | "delete">("none");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [briefNotice, setBriefNotice] = useState<Notice | null>(null);
+
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(
+    null
+  );
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{
+    tone: NoticeTone;
+    message: string;
+  } | null>(null);
 
   const noteBySlug = useMemo(
     () => new Map(options.notes.map((note) => [note.slug, note])),
@@ -570,6 +589,9 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
     setBrief({ userId: null, status: "idle", saved: null });
     setBriefNotice(null);
     setConfirmDelete(false);
+    setDeleteConfirmEmail("");
+    setDeletePassword("");
+    setDeleteAccountError(null);
     setMode("signin");
     setFormNotice({
       tone: "success",
@@ -577,6 +599,175 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
         "You're signed out. Answers saved in this browser stay on this device.",
     });
     await refetchSession();
+  };
+
+  const handleExportData = async () => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    setExportNotice(null);
+
+    let response: Response;
+    try {
+      response = await fetch("/api/account/export", {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+    } catch {
+      setExportBusy(false);
+      setExportNotice({
+        tone: "error",
+        message:
+          "We couldn't reach the server. Check your connection and try again.",
+      });
+      return;
+    }
+
+    if (!response.ok) {
+      setExportBusy(false);
+      if (response.status === 401) {
+        setBrief({ userId: null, status: "idle", saved: null });
+        setExportNotice({
+          tone: "error",
+          message:
+            "Your session has ended. Sign in again to export your account data.",
+        });
+        void refetchSession();
+        return;
+      }
+      if (response.status === 403) {
+        setExportNotice({
+          tone: "error",
+          message:
+            "Verify your email address before exporting your account data.",
+        });
+        return;
+      }
+      if (response.status === 429) {
+        setExportNotice({
+          tone: "error",
+          message: "Too many requests. Wait a moment, then try again.",
+        });
+        return;
+      }
+      setExportNotice({
+        tone: "error",
+        message:
+          "We couldn't prepare your export right now. Try again in a moment.",
+      });
+      return;
+    }
+
+    try {
+      const blob = await response.blob();
+      const disposition = response.headers.get("content-disposition") ?? "";
+      const filenameMatch = /filename="([^"]+)"/i.exec(disposition);
+      const filename =
+        filenameMatch?.[1] &&
+        /^[a-z0-9._-]+$/i.test(filenameMatch[1])
+          ? filenameMatch[1]
+          : "scent-match-account-export.json";
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.rel = "noopener";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      setExportNotice({
+        tone: "success",
+        message: "Your account export was downloaded.",
+      });
+    } catch {
+      setExportNotice({
+        tone: "error",
+        message:
+          "We couldn't save the export file. Try again in a moment.",
+      });
+    }
+    setExportBusy(false);
+  };
+
+  const handleDeleteAccount = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!user || deleteAccountBusy) return;
+    setDeleteAccountError(null);
+
+    const typedEmail = deleteConfirmEmail.trim().toLowerCase();
+    if (typedEmail !== user.email.toLowerCase()) {
+      setDeleteAccountError(
+        `Type ${user.email} exactly to confirm account deletion.`
+      );
+      return;
+    }
+    if (!deletePassword) {
+      setDeleteAccountError(
+        "Enter your current password to delete your account."
+      );
+      return;
+    }
+
+    setDeleteAccountBusy(true);
+    const { error } = await authClient.deleteUser({ password: deletePassword });
+    setDeleteAccountBusy(false);
+
+    if (error) {
+      const fields = authErrorFields(error);
+      if (
+        fields.code === "LAST_ADMIN" ||
+        /last active admin/i.test(fields.message)
+      ) {
+        setDeleteAccountError(
+          fields.message ||
+            "You are the last active admin. Promote another admin before deleting this account."
+        );
+        return;
+      }
+      if (
+        fields.code === "INVALID_PASSWORD" ||
+        /invalid password/i.test(fields.message) ||
+        /password.*incorrect/i.test(fields.message)
+      ) {
+        setDeleteAccountError("That password is incorrect.");
+        return;
+      }
+      if (fields.status === 429) {
+        setDeleteAccountError(
+          "Too many attempts. Wait a moment, then try again."
+        );
+        return;
+      }
+      if (fields.status === 401) {
+        setBrief({ userId: null, status: "idle", saved: null });
+        setDeleteAccountError(
+          "Your session has ended. Sign in again to delete your account."
+        );
+        void refetchSession();
+        return;
+      }
+      setDeleteAccountError(
+        "We couldn't delete your account right now. Try again."
+      );
+      return;
+    }
+
+    setDeleteConfirmEmail("");
+    setDeletePassword("");
+    setDeleteAccountError(null);
+    setBrief({ userId: null, status: "idle", saved: null });
+    setBriefNotice(null);
+    setConfirmDelete(false);
+    setMode("signin");
+    setFormNotice({
+      tone: "success",
+      message:
+        "Your account and saved data were deleted. Answers saved in this browser stay on this device.",
+    });
+    await refetchSession();
+    router.replace(cleanAccountUrl);
   };
 
   const handleLoadIntoMatch = () => {
@@ -976,6 +1167,9 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
           ? "Your account brief"
           : "No saved brief yet"
         : "Saved brief";
+    const deleteEmailMatches = user
+      ? deleteConfirmEmail.trim().toLowerCase() === user.email.toLowerCase()
+      : false;
 
     return (
       <div className="mt-8 space-y-5">
@@ -1004,14 +1198,21 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
                 {userEmailVerified ? "Email verified" : "Email not verified"}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              disabled={authBusy}
-              className={secondaryButtonClass}
-            >
-              {authBusy ? "Signing out…" : "Sign out"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isAdminUser(user) ? (
+                <Link href="/admin" className={secondaryButtonClass}>
+                  Admin dashboard
+                </Link>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                disabled={authBusy}
+                className={secondaryButtonClass}
+              >
+                {authBusy ? "Signing out…" : "Sign out"}
+              </button>
+            </div>
           </div>
 
           {!userEmailVerified ? (
@@ -1181,6 +1382,134 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
               </StatusMessage>
             </div>
           ) : null}
+        </section>
+
+        <section
+          aria-labelledby="account-data-heading"
+          className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-9"
+        >
+          <p className="text-[10px] uppercase tracking-[0.26em] text-bone/55">
+            Your data
+          </p>
+          <h2
+            id="account-data-heading"
+            className="mt-2 text-lg font-semibold text-bone"
+          >
+            Export account data
+          </h2>
+          <p className="mt-3 max-w-xl text-sm leading-[1.75] text-bone/55">
+            Download a JSON copy of your account details and saved brief. The
+            export never includes your password, sessions, or verification
+            tokens.
+          </p>
+          {userEmailVerified ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleExportData()}
+                disabled={exportBusy}
+                className={`${secondaryButtonClass} mt-4`}
+              >
+                {exportBusy ? "Preparing export…" : "Export data (JSON)"}
+              </button>
+              {exportNotice ? (
+                <div className="mt-4">
+                  <StatusMessage tone={exportNotice.tone}>
+                    {exportNotice.message}
+                  </StatusMessage>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="mt-4 text-[11px] leading-relaxed text-bone/45">
+              Verify your email address to export your account data.
+            </p>
+          )}
+        </section>
+
+        <section
+          aria-labelledby="delete-account-heading"
+          className="rounded-3xl border border-red-400/25 bg-red-400/[0.04] p-6 md:p-9"
+        >
+          <p className="text-[10px] uppercase tracking-[0.26em] text-red-200/70">
+            Danger zone
+          </p>
+          <h2
+            id="delete-account-heading"
+            className="mt-2 text-lg font-semibold text-bone"
+          >
+            Delete account
+          </h2>
+          <p className="mt-3 max-w-xl text-sm leading-[1.75] text-bone/55">
+            Permanently delete your account, saved brief, sessions, and sign-in
+            data. This cannot be undone. Answers saved in this browser stay on
+            this device.
+          </p>
+          {isAdminUser(user) ? (
+            <p className="mt-2 text-[11px] leading-relaxed text-bone/45">
+              If you are the last active admin, promote another admin before
+              deleting this account.
+            </p>
+          ) : null}
+
+          <form
+            onSubmit={handleDeleteAccount}
+            className="mt-5 space-y-4"
+            noValidate
+          >
+            <div>
+              <label htmlFor="delete-account-email" className={labelClass}>
+                Type your email to confirm
+              </label>
+              <input
+                id="delete-account-email"
+                type="text"
+                autoComplete="off"
+                value={deleteConfirmEmail}
+                onChange={(event) => {
+                  setDeleteConfirmEmail(event.target.value);
+                  setDeleteAccountError(null);
+                }}
+                className={`mt-2 ${inputClass}`}
+                placeholder={user?.email ?? ""}
+              />
+            </div>
+            <div>
+              <label htmlFor="delete-account-password" className={labelClass}>
+                Current password
+              </label>
+              <input
+                id="delete-account-password"
+                type="password"
+                autoComplete="current-password"
+                value={deletePassword}
+                onChange={(event) => {
+                  setDeletePassword(event.target.value);
+                  setDeleteAccountError(null);
+                }}
+                className={`mt-2 ${inputClass}`}
+                placeholder="Your password"
+              />
+            </div>
+
+            {deleteAccountError ? (
+              <StatusMessage tone="error">{deleteAccountError}</StatusMessage>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={
+                deleteAccountBusy ||
+                !deleteEmailMatches ||
+                deletePassword.length === 0
+              }
+              className="inline-flex h-11 items-center justify-center rounded-full border border-red-300/40 bg-red-400/15 px-5 text-[10px] font-semibold uppercase tracking-[0.18em] text-red-100 transition hover:bg-red-400/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {deleteAccountBusy
+                ? "Deleting account…"
+                : "Delete account permanently"}
+            </button>
+          </form>
         </section>
       </div>
     );

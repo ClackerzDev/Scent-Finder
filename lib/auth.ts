@@ -1,6 +1,8 @@
 import "server-only";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
+import { and, asc, eq } from "drizzle-orm";
 import { nextCookies } from "better-auth/next-js";
 import { after } from "next/server";
 import { resolveAuthSettings, type AuthSettings } from "./auth-config";
@@ -104,6 +106,104 @@ function createAuthInstance(db: Database, settings: AuthSettings) {
             "If you did not create this account, you can ignore this email.",
           ].join("\n"),
         });
+      },
+    },
+    user: {
+      additionalFields: {
+        /**
+         * Exposed on the session so the account page can link admins to
+         * `/admin`. It is never trusted for authorization: every admin page
+         * and API re-reads `users.role` from the database.
+         */
+        role: {
+          type: "string",
+          required: false,
+          defaultValue: "user",
+          input: false,
+          returned: true,
+        },
+      },
+      deleteUser: {
+        enabled: true,
+        /**
+         * Self-serve account deletion runs through Better Auth so the current
+         * password is verified and the session cookie is cleared. The delete
+         * happens inside the same transaction as the last-active-admin check
+         * so it cannot race an admin demotion, ban, or deletion. Better Auth's
+         * follow-up cleanup is idempotent once the user row is gone.
+         */
+        beforeDelete: async (user) => {
+          await db.transaction(async (tx) => {
+            // Lock active admins first in id order, matching the admin API's
+            // lock order so concurrent admin mutations cannot deadlock.
+            const activeAdmins = await tx
+              .select({ id: schema.users.id })
+              .from(schema.users)
+              .where(
+                and(
+                  eq(schema.users.role, "admin"),
+                  eq(schema.users.banned, false),
+                  eq(schema.users.emailVerified, true)
+                )
+              )
+              .orderBy(asc(schema.users.id))
+              .for("update");
+
+            const [target] = await tx
+              .select({
+                id: schema.users.id,
+                role: schema.users.role,
+                banned: schema.users.banned,
+                emailVerified: schema.users.emailVerified,
+              })
+              .from(schema.users)
+              .where(eq(schema.users.id, user.id))
+              .limit(1)
+              .for("update");
+
+            if (!target) return;
+
+            const isActiveAdmin =
+              target.role === "admin" &&
+              !target.banned &&
+              target.emailVerified;
+            if (isActiveAdmin && activeAdmins.length <= 1) {
+              throw APIError.from("BAD_REQUEST", {
+                code: "LAST_ADMIN",
+                message:
+                  "You are the last active admin. Promote another admin before deleting this account.",
+              });
+            }
+
+            // Sessions, accounts, saved briefs, and preference children
+            // cascade from the user row.
+            await tx
+              .delete(schema.users)
+              .where(eq(schema.users.id, user.id));
+          });
+        },
+      },
+    },
+    databaseHooks: {
+      session: {
+        create: {
+          // Banning deletes existing sessions in the admin transaction; this
+          // hook stops a banned account from creating a new one by signing in.
+          before: async (session) => {
+            const [row] = await db
+              .select({ banned: schema.users.banned })
+              .from(schema.users)
+              .where(eq(schema.users.id, session.userId))
+              .limit(1);
+            if (row?.banned) {
+              throw APIError.from("FORBIDDEN", {
+                code: "BANNED_USER",
+                message:
+                  "This account has been disabled. Contact Scent Match support if you believe this is a mistake.",
+              });
+            }
+          },
+        },
       },
     },
     rateLimit: {

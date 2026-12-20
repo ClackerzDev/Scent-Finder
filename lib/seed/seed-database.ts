@@ -1,4 +1,4 @@
-import { eq, notInArray } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 import { seedCatalog } from "../../data/seed/catalog";
 import type { NoteFamily } from "../catalog/types";
 import { OCCASIONS } from "../catalog/types";
@@ -42,12 +42,15 @@ function formatIssues(issues: { path: PropertyKey[]; message: string }[]): strin
 /**
  * Idempotent catalog seed.
  *
- * - Upserts brands, notes, families, tags, and fragrances by slug.
- * - Replaces each fragrance's note/tag/family links, so removing a note from the
- *   seed file removes it from the database on the next run.
- * - Deletes fragrances whose slug is no longer in the seed catalog.
- * - Leaves unused notes and brands in place; a note may be referenced by a
- *   user's saved preferences later, so cleanup is a separate, audited job.
+ * - Upserts brands, notes, families, and tags by slug.
+ * - Upserts only seed-owned fragrances (`catalog_source = 'seed'`). Fragrances
+ *   created or edited in the admin dashboard are owned by `admin` and are left
+ *   untouched, even when they share a slug with the seed file.
+ * - Replaces each writable fragrance's note/tag/family links, so removing a
+ *   note from the seed file removes it from seed-owned rows on the next run.
+ * - Deletes seed-owned fragrances whose slug is no longer in the seed catalog.
+ * - Leaves unused notes and admin-owned brands/fragrances in place; a note may
+ *   be referenced by a user's saved preferences, so cleanup is separate.
  * - Validates the whole catalog before writing anything.
  */
 export async function seedDatabase(db: Database): Promise<SeedResult> {
@@ -148,56 +151,64 @@ export async function seedDatabase(db: Database): Promise<SeedResult> {
       .map((row) => [row.slug, row.id])
   );
 
+  const existingFragranceRows = await db
+    .select({
+      id: fragrances.id,
+      slug: fragrances.slug,
+      catalogSource: fragrances.catalogSource,
+    })
+    .from(fragrances);
+  const existingFragranceBySlug = new Map(
+    existingFragranceRows.map((row) => [row.slug, row])
+  );
+
+  let seededFragranceCount = 0;
+
   for (const fragrance of catalog.fragrances) {
+    const existing = existingFragranceBySlug.get(fragrance.slug);
+    if (existing && existing.catalogSource !== "seed") {
+      // An admin created or took ownership of this slug; never overwrite it.
+      continue;
+    }
+
     const brandId = brandIdBySlug.get(fragrance.brand);
     if (brandId === undefined) {
       throw new Error(`${fragrance.slug}: brand "${fragrance.brand}" was not inserted`);
     }
 
-    const [row] = await db
-      .insert(fragrances)
-      .values({
-        brandId,
-        slug: fragrance.slug,
-        name: fragrance.name,
-        concentration: fragrance.concentration,
-        audience: fragrance.audience,
-        pricePhp: fragrance.pricePhp,
-        priceUpdatedAt: fragrance.priceUpdatedAt,
-        season: fragrance.season,
-        seasonCode: fragrance.seasonCode,
-        longevity: fragrance.longevity,
-        longevityLevel: fragrance.longevityLevel,
-        sillage: fragrance.sillage,
-        sillageLevel: fragrance.sillageLevel,
-        description: fragrance.description,
-        status: "published",
-      })
-      .onConflictDoUpdate({
-        target: fragrances.slug,
-        set: {
-          brandId,
-          name: fragrance.name,
-          concentration: fragrance.concentration,
-          audience: fragrance.audience,
-          pricePhp: fragrance.pricePhp,
-          priceUpdatedAt: fragrance.priceUpdatedAt,
-          season: fragrance.season,
-          seasonCode: fragrance.seasonCode,
-          longevity: fragrance.longevity,
-          longevityLevel: fragrance.longevityLevel,
-          sillage: fragrance.sillage,
-          sillageLevel: fragrance.sillageLevel,
-          description: fragrance.description,
-          status: "published",
-          updatedAt: new Date(),
-        },
-      })
-      .returning({ id: fragrances.id });
+    const values = {
+      brandId,
+      slug: fragrance.slug,
+      name: fragrance.name,
+      concentration: fragrance.concentration,
+      audience: fragrance.audience,
+      pricePhp: fragrance.pricePhp,
+      priceUpdatedAt: fragrance.priceUpdatedAt,
+      season: fragrance.season,
+      seasonCode: fragrance.seasonCode,
+      longevity: fragrance.longevity,
+      longevityLevel: fragrance.longevityLevel,
+      sillage: fragrance.sillage,
+      sillageLevel: fragrance.sillageLevel,
+      description: fragrance.description,
+      status: "published" as const,
+    };
+
+    const [row] = existing
+      ? await db
+          .update(fragrances)
+          .set({ ...values, updatedAt: new Date() })
+          .where(eq(fragrances.id, existing.id))
+          .returning({ id: fragrances.id })
+      : await db
+          .insert(fragrances)
+          .values({ ...values, catalogSource: "seed" })
+          .returning({ id: fragrances.id });
 
     if (!row) {
-      throw new Error(`${fragrance.slug}: insert did not return an id`);
+      throw new Error(`${fragrance.slug}: write did not return an id`);
     }
+    seededFragranceCount += 1;
 
     await db.delete(fragranceNotes).where(eq(fragranceNotes.fragranceId, row.id));
     await db.insert(fragranceNotes).values(
@@ -245,14 +256,23 @@ export async function seedDatabase(db: Database): Promise<SeedResult> {
     );
   }
 
-  // Remove catalog rows that were deleted from the seed file.
+  // Remove seed-owned rows that were deleted from the seed file. Admin-owned
+  // rows stay, including one whose slug was removed from the seed file.
   await db
     .delete(fragrances)
-    .where(notInArray(fragrances.slug, catalog.fragrances.map((item) => item.slug)));
+    .where(
+      and(
+        eq(fragrances.catalogSource, "seed"),
+        notInArray(
+          fragrances.slug,
+          catalog.fragrances.map((item) => item.slug)
+        )
+      )
+    );
 
   return {
     brands: catalog.brands.length,
     notes: catalog.notes.length,
-    fragrances: catalog.fragrances.length,
+    fragrances: seededFragranceCount,
   };
 }

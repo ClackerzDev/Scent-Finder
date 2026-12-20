@@ -1,0 +1,119 @@
+import path from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import * as schema from "../db/schema";
+import { recommendationPreferencesSchema } from "../recommendations/input";
+import { seedDatabase } from "../seed/seed-database";
+import { buildAccountExport } from "./account-export";
+import { writeSavedPreferences } from "./preferences";
+
+const pg = new PGlite();
+let db: PgliteDatabase<typeof schema>;
+
+beforeAll(async () => {
+  await pg.waitReady;
+  db = drizzle(pg, { schema });
+  await migrate(db, {
+    migrationsFolder: path.join(process.cwd(), "drizzle"),
+  });
+  await seedDatabase(db);
+}, 120_000);
+
+afterAll(async () => {
+  await pg.close();
+});
+
+async function addAccount(id: string, email: string): Promise<void> {
+  await db.insert(schema.users).values({
+    id,
+    name: `Name ${id}`,
+    email,
+    emailVerified: true,
+    role: id.includes("admin") ? "admin" : "user",
+  });
+  await db.insert(schema.accounts).values({
+    id: `account-${id}`,
+    accountId: id,
+    providerId: "credential",
+    userId: id,
+    password: `sentinel-password-hash-${id}`,
+  });
+  await db.insert(schema.sessions).values({
+    id: `session-${id}`,
+    token: `sentinel-session-token-${id}`,
+    userId: id,
+    expiresAt: new Date(Date.now() + 3_600_000),
+  });
+}
+
+describe("account export DAL", () => {
+  it("exports only the user's account metadata and canonical saved brief", async () => {
+    await addAccount("export-user", "export@example.com");
+    const preferences = recommendationPreferencesSchema.parse({
+      loveNotes: ["bergamot"],
+      avoidNotes: ["oud"],
+      families: ["Fresh"],
+      avoidFamilies: ["Oud"],
+      requiredNotes: ["vanilla"],
+      requiredFamilies: ["Floral"],
+      occasions: ["Office"],
+      season: "warm",
+      budgetPhp: 15000,
+      audience: "unisex",
+      strictAudience: true,
+      longevity: "long",
+      sillage: "moderate",
+    });
+    const saved = await writeSavedPreferences(db, "export-user", preferences);
+    expect(saved.ok).toBe(true);
+
+    const exportedAt = new Date("2026-12-18T08:30:00.000Z");
+    const payload = await buildAccountExport(db, "export-user", exportedAt);
+    expect(payload).not.toBeNull();
+    expect(payload!.exportedAt).toBe("2026-12-18T08:30:00.000Z");
+    expect(payload!.account).toMatchObject({
+      id: "export-user",
+      email: "export@example.com",
+      name: "Name export-user",
+      emailVerified: true,
+      role: "user",
+    });
+    expect(typeof payload!.account.createdAt).toBe("string");
+    expect(typeof payload!.account.updatedAt).toBe("string");
+    expect(payload!.savedBrief).toEqual({
+      preferences,
+      updatedAt: expect.any(String),
+    });
+    expect(Object.keys(payload!.account).sort()).toEqual(
+      [
+        "createdAt",
+        "email",
+        "emailVerified",
+        "id",
+        "name",
+        "role",
+        "updatedAt",
+      ].sort()
+    );
+
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain("sentinel-password-hash");
+    expect(serialized).not.toContain("sentinel-session-token");
+    expect(serialized).not.toContain("account-export-user");
+    expect(serialized).not.toContain("password");
+    expect(serialized).not.toContain("token");
+  });
+
+  it("returns null for a missing account and a null brief when none is saved", async () => {
+    expect(await buildAccountExport(db, "no-such-user")).toBeNull();
+
+    await addAccount("export-no-brief", "nobrief@example.com");
+    const payload = await buildAccountExport(db, "export-no-brief");
+    expect(payload).not.toBeNull();
+    expect(payload!.savedBrief).toBeNull();
+    expect(payload!.account.email).toBe("nobrief@example.com");
+  });
+});

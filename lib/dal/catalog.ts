@@ -30,7 +30,7 @@ const OCCASION_SET = new Set<string>(
 const FAMILY_SET = new Set<string>(NOTE_FAMILIES);
 const LAYER_ORDER: Record<NoteLayer, number> = { top: 0, heart: 1, base: 2 };
 
-const CATALOG_TAG = "catalog";
+export const CATALOG_TAG = "catalog";
 
 function toOccasions(names: string[]): Occasion[] {
   return names.filter((name): name is Occasion => OCCASION_SET.has(name));

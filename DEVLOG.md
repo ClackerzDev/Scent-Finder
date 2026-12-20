@@ -1,7 +1,7 @@
 # Scent Match — Development Log & AI Handoff
 
-**Last updated:** 2026-12-13  
-**Status:** Phase 2 consolidation is complete on `main`: one four-step `/match` flow on the canonical `lib/recommendations/*` engine. `/quiz` and `/quiz/*` redirect to `/match`; the duplicate quiz engine, API, and results route are removed. Shared Neon `dev` is migrated to schema `0001` and reseeded. Production deploy and migration are pending.  
+**Last updated:** 2026-12-18  
+**Status:** Phase 3 accounts plus Phase 3.1 lifecycle/privacy and Phase 4A admin foundation are complete on `main` and Neon `dev` (schema `0003`): `/match` remains anonymous and stateless, optional accounts hold one explicit saved brief with export/deletion, and `/admin` covers overview, user management, catalog list, and create/edit forms. Feedback and moderation submission workflows remain planned. Neon `production` is unmigrated and unseeded; production deploy and auth/email configuration are pending.  
 **Repository:** `C:\Users\jmvic\scent-finder` (brand: Scent Match)
 
 This file is the project's working memory. It records what the app does, why decisions were made, what changed, and what should happen next. A new developer or AI agent should read this file plus `AGENTS.md` before touching code.
@@ -52,8 +52,8 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Lint | ESLint 9 + `eslint-config-next` |
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
 | Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
-| Auth | Better Auth 1.7.30 (email/password, Drizzle adapter, email verification) on the same Neon DB; Resend REST for email |
-| Tests | Vitest 4 — 162 tests across 18 files: currency, seed integrity, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer, auth config, origin/rate-limit, preference equality, next-path, saved-brief parsers, PGlite saved-brief DAL, `/api/preferences` route |
+| Auth | Better Auth 1.7.30 (email/password, Drizzle adapter, email verification, ban/delete hooks) on the same Neon DB; Resend REST for email |
+| Tests | Vitest 4 — 217 tests across 24 files: currency, seed integrity, source-aware seeding, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer, auth config, Better Auth hooks, origin/rate-limit, preference equality, next-path, saved-brief parsers, PGlite saved-brief DAL, `/api/preferences` route, account export DAL/route, admin schemas/DAL/routes |
 | CI | GitHub Actions: lint, typecheck, test, build on pushes to `main` and every PR |
 | Package manager | npm (`package-lock.json`) |
 
@@ -64,11 +64,19 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Server page loads the cached catalog; client component filters and sorts it |
 | `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page; signed-in users can explicitly save/load/overwrite their account brief |
-| `/account` | Sign up, email verification, sign in/out, forgot/reset password, and saved-brief view/load/delete; static page with a client island behind `<Suspense>` |
+| `/account` | Sign up, email verification, sign in/out, forgot/reset password, saved-brief view/load/delete, JSON data export, permanent account deletion, and admin dashboard link when the session role is admin; static page with a client island behind `<Suspense>` |
 | `/quiz`, `/quiz/*` | 307 redirect to `/match` (`next.config.ts`), preserving bookmarks and old links |
 | `/api/recommendations` | `POST` only; origin check, rate limit, 8 KB cap, Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
-| `/api/preferences` | `GET`/`PUT`/`DELETE` for the signed-in user's saved brief; session-derived ownership, same-origin writes, rate limit, 8 KB cap, canonical schema, `no-store`; `401` when signed out |
-| `/api/auth/[...all]` | Better Auth handler (sign-up, sign-in, verification, password reset, session, sign-out) |
+| `/api/preferences` | `GET`/`PUT`/`DELETE` for the signed-in, verified user's saved brief; session-derived ownership, same-origin writes, rate limit, 8 KB cap, canonical schema, `no-store`; `401` when signed out, `403 email_not_verified` when unverified |
+| `/api/account/export` | `GET` verified-user JSON export with `Content-Disposition: attachment`, `no-store`, `nosniff`, and `{ exportedAt, account, savedBrief }`; session-scoped only |
+| `/api/auth/[...all]` | Better Auth handler (sign-up, sign-in, verification, password reset, session, sign-out, verified self-serve delete); ban hook blocks new sessions for banned accounts |
+| `/api/admin/users/[id]` | `PATCH` promote/demote/ban/unban, `DELETE` user; same-origin, rate limit, DB role re-check, last-active-admin guard, audit row in transaction |
+| `/api/admin/fragrances` | `POST` create admin-owned fragrance; same-origin, rate limit, 32 KB cap, Zod, audit row, catalog revalidation |
+| `/api/admin/fragrances/[id]` | `PATCH` update fragrance and mark it admin-owned; same-origin, rate limit, 32 KB cap, Zod, audit row, catalog revalidation |
+| `/admin` | `noindex` admin overview: counts, newest accounts, recent audit entries; DB-verified admin gate behind `<Suspense>` |
+| `/admin/users` | `noindex` searchable/paginated account list with promote, demote, ban, unban, and delete actions; never selects saved-brief answers |
+| `/admin/fragrances` | `noindex` read-only catalog list with search, status, and source filters and pagination |
+| `/admin/fragrances/new`, `/admin/fragrances/[id]` | `noindex` create/edit fragrance form with existing or new brand, notes, families, occasions, and performance presets |
 | `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
@@ -93,14 +101,17 @@ The app ranks perfumes against those preferences, explains why each match was ch
 dominant note or layer, unused notes/brands). `lib/seed/seed-database.ts` refuses
 to write an inconsistent catalog.
 
-The seeder is idempotent: it upserts brands, notes, aliases, families, tags, and
-fragrances by slug, replaces each fragrance's note/tag/family links, and deletes
-fragrances dropped from the seed. Unused notes and brands are left in place
-because saved preferences may reference them later.
+The seeder is idempotent and source-aware: it upserts brands, notes, aliases,
+families, and tags by slug; upserts only `catalog_source = 'seed'` fragrances
+(skipping admin-owned rows even when they share a slug), replaces each writable
+fragrance's note/tag/family links, deletes only `seed`-owned fragrances dropped
+from the seed, and returns the actual seeded count. Unused notes and brands are
+left in place because saved preferences may reference them later.
 
 `lib/dal/catalog.ts` serves the finder and detail pages. It maps rows to narrow
 DTOs (`CatalogFragrance`, `FragranceDetail`) and caches reads with `'use cache'`,
-`cacheLife("max")`, and the `catalog` tag.
+`cacheLife("max")`, and the `catalog` tag. Admin catalog writes call
+`revalidateTag(CATALOG_TAG, "max")` after their transaction commits.
 
 `lib/dal/recommendations.ts` serves the quiz: it loads published candidates with
 note slugs, strengths, dominance, and family weights, plus the note options used
@@ -129,19 +140,37 @@ scoped by the session user id, and reconstructs the canonical
 client/server types and browser fetch helpers, and
 `lib/recommendations/compare.ts` compares briefs order-insensitively.
 
+Admin authorization and data access live in `lib/admin/`. `resolveAdminAccess`
+re-reads the session user and `users.role` from Postgres on every page and API
+request; an admin must be verified, unbanned, and `role = 'admin'`. User
+mutations lock active-admin rows in id order inside one transaction, enforce
+last-active-admin protection, and write `admin_audit_log` in that same
+transaction. Admin catalog writes validate references against existing notes,
+families, and occasion tags, optionally create a new brand in the transaction,
+set `catalog_source = 'admin'`, and audit create/update. `lib/dal/account-export.ts`
+builds the verified-user export from the user row and canonical saved brief.
+`scripts/grant-admin.ts` is the CLI-only bootstrap for the first admin; there is
+no env allowlist or seeded admin password.
+
 ### Known gaps
 
-- Neon `dev` is migrated and seeded (schema `0002`, including Better Auth and
-  saved-brief tables); `production` is linked but intentionally unmigrated and
-  unseeded. Migrate and seed production and set the production auth variables at
-  deploy time before enabling sign-in.
+- Neon `dev` is migrated and seeded (schema `0003`, including Better Auth,
+  saved-brief, admin-role, catalog-source, and audit tables/columns);
+  `production` is linked but intentionally unmigrated and unseeded. Migrate and
+  seed production and set the production auth variables at deploy time before
+  enabling sign-in.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
 - Auth email is not yet wired to a verified production domain; production
   requires `RESEND_API_KEY` and `AUTH_EMAIL_FROM` and will fail fast without
   them.
 - No Server Actions yet; mutations go through `POST /api/recommendations`,
-  `GET`/`PUT`/`DELETE /api/preferences`, and `/api/auth/*`.
+  `GET`/`PUT`/`DELETE /api/preferences`, `GET /api/account/export`,
+  `/api/auth/*`, and the admin API routes.
+- Phase 4 feedback/moderation submission queue and feedback-aware ranking are
+  not implemented yet; the admin dashboard currently covers overview, users,
+  and catalog create/edit. The audit log shows the latest ten entries on the
+  overview without a dedicated viewer.
 - Rate limiting is in-memory per process (60 requests/minute per client key), so it is a basic abuse guard, not a distributed quota (Phase 5)
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder still filters the whole catalog in the browser (25 rows); planned to move
@@ -227,6 +256,10 @@ client/server types and browser fetch helpers, and
   - Session-derived data can use `use cache: private`.
   - Public catalog data can use `use cache`.
 - Read the bundled docs before coding: `node_modules/next/dist/docs/`.
+- Under Cache Components, a client component reading `usePathname()` in the
+  root layout fails production prerender with
+  `blocking-prerender-client-hook`; wrap the path-reading component in
+  `<Suspense>` with a static fallback (see `components/site-nav.tsx`).
 - `next.config.ts` also enables `partialPrefetching` and `experimental.agentFeedback`.
 
 ---
@@ -486,8 +519,8 @@ Do not claim a perfume is allergen-free.
 | 0. Baseline | Complete (2026-12-11) | Env validation, headers, error/loading pages, test setup, lockfile decision |
 | 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
 | 2. Anonymous recommender | Complete on `main` (2026-12-12); shared Neon `dev` migrated | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
-| 3. Accounts + saved prefs | Complete on Neon `dev` (2026-12-16); `production` pending | Better Auth, account page, explicit saved briefs, local-vs-account merge UX |
-| 4. Feedback + moderation | Planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin |
+| 3. Accounts + saved prefs | Complete on Neon `dev` (2026-12-16; 3.1 lifecycle/privacy 2026-12-18); `production` pending | Better Auth, account page, explicit saved briefs, local-vs-account merge UX, verified export/delete |
+| 4. Feedback + moderation | 4A admin foundation complete on Neon `dev` (2026-12-18); feedback/submission moderation planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin users/catalog |
 | 5. Hardening + launch | Planned | CSP/headers, E2E tests, accessibility, monitoring, privacy/terms, backup drill |
 | 6. Optional | Deferred | Embeddings, collaborative filtering, price/availability |
 
@@ -1558,6 +1591,156 @@ production auth configuration.
 
 ---
 
+### 2026-12-18 — Phase 3.1 + 4A: account lifecycle/privacy and admin foundation
+
+**Goal:** Close the Phase 3 account-lifecycle and privacy gaps, and build the
+Phase 4A admin foundation: database-authorized overview, user management,
+read-only catalog list, and fragrance create/edit form, while preserving the
+anonymous `/match` contract and seed-owned catalog behavior.
+
+**Changed:**
+
+- `lib/db/schema.ts`, `drizzle/0003_dusty_black_queen.sql` (plus snapshot and
+  journal): added `user_role` and `catalog_source` enums,
+  `fragrances.catalog_source` (default `seed`), `users.role` (default `user`),
+  `users.banned`, `ban_reason`, `banned_at`, and `admin_audit_log` (actor id
+  with `SET NULL`, snapshotted actor email, action, entity, summary, metadata,
+  timestamp, and indexes). Applied to Neon `dev`.
+- `lib/auth.ts`: exposed `role` as a non-input additional user field for the
+  account-page admin link only; added `databaseHooks.session.create.before` to
+  reject banned accounts with `403 BANNED_USER`; enabled Better Auth
+  `deleteUser` and added a transactional `beforeDelete` hook that locks active
+  admins in id order, refuses to delete the last active admin (`LAST_ADMIN`),
+  and deletes the user row inside the same transaction.
+- `scripts/grant-admin.ts`, `package.json`: added
+  `npm run grant-admin -- <email>` to promote an existing verified, unbanned
+  account from the CLI, with idempotent already-admin and invalid-input
+  handling; no secrets are printed or stored.
+- `app/api/preferences/route.ts` and tests: every method now returns `403
+  { error: "email_not_verified" }` for signed-in, unverified sessions before
+  touching the DAL.
+- `lib/dal/account-export.ts`, `app/api/account/export/route.ts` and tests:
+  added verified-only, session-scoped JSON export with `no-store`, `nosniff`,
+  attachment filename, and the `{ exportedAt, account, savedBrief }` shape;
+  excludes password hashes, sessions, linked accounts, and verification data.
+- `app/account/account-client.tsx`: added fetch-based Export data download with
+  401/403/429/500 handling and filename parsing; added a Delete account danger
+  zone requiring typed email and current password, calling
+  `authClient.deleteUser`, and handling `LAST_ADMIN`, invalid password, 401, and
+  429; added the Admin dashboard link when the session role is admin (display
+  hint only).
+- `lib/admin/` (`auth.ts`, `audit.ts`, `schema.ts`, `types.ts`, `catalog.ts`,
+  `users-dal.ts`, `fragrances-dal.ts`, `http.ts`, `query.ts`, `ui.ts`,
+  `format.ts`, `client.ts`): DB role re-check per request; overview and user
+  queries; transactional admin user actions; catalog validation and
+  transactional create/update; audit writer; shared same-origin, rate-limit,
+  body-cap, Zod, and JSON helpers; pagination/filter helpers and UI/client
+  utilities.
+- `app/api/admin/users/[id]/route.ts`, `app/api/admin/fragrances/route.ts`,
+  `app/api/admin/fragrances/[id]/route.ts`: PATCH/DELETE users and POST/PATCH
+  fragrances; mutations enforce same-origin, rate limiting, JSON content type,
+  32 KB body cap, Zod validation, audit rows in the same transaction, and
+  catalog `revalidateTag(CATALOG_TAG, "max")`; errors use stable codes.
+- `app/admin/` (`layout.tsx`, `loading.tsx`, `page.tsx`, `users/page.tsx`,
+  `fragrances/page.tsx`, `fragrances/new/page.tsx`, `fragrances/[id]/page.tsx`),
+  `components/admin/` (`admin-access.tsx`, `users-table.tsx`,
+  `fragrance-form.tsx`), `components/admin-nav.tsx`: `noindex` admin dashboard
+  with a `<Suspense>` + `connection()` request-time auth gate, overview counts
+  and recent audit entries, user search/pagination/actions with confirmations,
+  read-only catalog list with search/status/source filters, and a create/edit
+  fragrance form (existing or new brand, note pyramid, families, occasions,
+  performance presets preserving legacy labels, whole-peso price); saved-brief
+  answers and secrets are never displayed.
+- `lib/seed/seed-database.ts`, `lib/seed/seed-database.test.ts`: source-aware
+  seeding skips non-`seed` slugs on upsert/delete, tags inserts `seed`, deletes
+  only `seed` rows missing from the seed file, and returns the actual seeded
+  count; tests cover admin-created rows and admin-taken slugs.
+- `components/site-nav.tsx`, `app/layout.tsx`: extracted shared nav with
+  `aria-current` active underline for Finder/Match/Account (including
+  `/scent/*` Finder and `/admin` Account), and wrapped `usePathname()` in
+  `<Suspense>` to satisfy Cache Components prerender.
+- `app/match/match-client.tsx`: mobile-only account panel moved below the quiz
+  form and below results actions (before the disclaimer), while desktop keeps
+  the original position above the content.
+- `README.md`, `.env.example`, `DEVLOG.md`: documented admin bootstrap, account
+  export/deletion, admin dashboard, source-aware seeding, and updated tests,
+  routes, and commands.
+
+**Decisions:**
+
+- Admin auth uses explicit `users.role` checked in Postgres on every page/API
+  request; there is no env allowlist or seeded password. The first admin is
+  bootstrapped via CLI only, after email verification. An active admin is
+  `role = 'admin'` AND `banned = false` AND `emailVerified = true`.
+- Last-active-admin invariants lock active-admin rows in id order before the
+  target row (`FOR UPDATE`) so concurrent demote/ban/delete/self-delete cannot
+  remove the final active admin. The admin API forbids self-ban and
+  self-delete; self-demote requires another active admin. Self-serve deletion
+  runs inside Better Auth's `beforeDelete` transaction and owns the row delete.
+- Banned accounts lose existing sessions when banned and are blocked from
+  creating new sessions by the Better Auth hook; the full Better Auth admin
+  plugin is not used.
+- Seed rows default to `catalog_source = 'seed'`. Any admin create or edit
+  writes `catalog_source = 'admin'`, so `db:seed` never overwrites or deletes
+  admin-owned rows. Note/family/tag references are limited to existing catalog
+  vocabularies; brand creation is inline and transactional.
+- Account export is verified-user-only, session-scoped, no-store, and minimal;
+  saved-brief content is returned only to its owner. Export and deletion never
+  expose password hashes, sessions, tokens, or admin audit data.
+- Under Cache Components, a root-layout client component reading `usePathname()`
+  needs its own `<Suspense>` boundary; the fallback renders inactive nav links
+  and hydrates the active underline.
+- Mobile `/match` keeps the account panel out of the initial quiz viewport by
+  placing it after the quiz form/results actions; desktop order is unchanged.
+
+**Verification:**
+
+- `npm run lint` — pass (0 errors, 0 warnings).
+- `npm run typecheck` — pass.
+- `npm run test` — 217 tests across 24 files pass, including new Better Auth
+  hook tests (ban sign-in block/restore, wrong password, self-delete cascade,
+  last-active-admin guard, inactive-admin counting), admin DAL/schema/route
+  tests, account export DAL/route tests, verified-email preference tests, and
+  source-aware seeding tests.
+- `npm run build` — pass; `/admin` routes build as partial dynamic shells and
+  all API routes are dynamic.
+- Manual dev-server pass in the in-app browser against Neon `dev`:
+  `npm run grant-admin` promoted a verified account and reported idempotency;
+  `/admin` overview, users, catalog list/search/filter/pagination, fragrance
+  create with inline brand, edit to archived, and user ban/unban/promote/demote/
+  delete all worked; last-active-admin self-delete was blocked with the friendly
+  `LAST_ADMIN` message; a normal verified user saw the admin-denied page and
+  could export `{ exportedAt, account, savedBrief }` with `no-store`, attachment,
+  and no sensitive keys; self-serve deletion rejected a wrong password, then
+  deleted the account and its saved brief, cleared the session, and returned to
+  the sign-in form.
+- Mobile 390 px headless Chrome CDP pass on `/match`: one visible account panel
+  (`scrollWidth === 390`, no horizontal overflow); quiz panel measured at y=1751
+  below the submit button/form ending at 1702/1727; results panel at y=5001
+  above the disclaimer at y=5168; desktop panel stayed above the form
+  (y=398 vs form y=677).
+- Smoke-test accounts, saved brief, admin fragrance (id 76), brand, and audit
+  rows were deleted from Neon `dev`; final counts restored to 0
+  users/sessions/accounts/preferences/audit, 25 seed fragrances (0 admin),
+  21 brands, and 4 migrations.
+
+**Known issues / follow-ups:**
+
+- Production migration/seed (`0003`), production auth env/domain verification,
+  Resend smoke test, proxy Host verification, distributed rate limiter, CSP,
+  privacy/terms pages, and other launch blockers remain before public traffic.
+- Phase 4 feedback/submission moderation queue and feedback-aware ranking are not
+  implemented yet; admin currently covers overview, users, and catalog
+  create/edit.
+- Better Auth and app rate limiters remain in-memory per process.
+- Future deletion policy for feedback/submission foreign keys should be decided
+  with Phase 4; current user/preferences rows cascade.
+
+**Next:** Phase 4B feedback and moderation, plus deploy-time production
+migration/seed and auth configuration, when ready to launch.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -1603,16 +1786,32 @@ Phase 3 (accounts and saved preferences) is complete on Neon `dev`:
 
 Phase 3 deploy follow-through:
 
-1. Migrate and seed the Neon `production` branch (schema `0002`), then set
+1. Migrate and seed the Neon `production` branch (schema `0003`), then set
    `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the production origin),
    `RESEND_API_KEY`, and `AUTH_EMAIL_FROM` in the host's environment.
 2. Verify the Resend sending domain and smoke-test verification and
    password-reset delivery on the production URL before enabling sign-in.
 3. Confirm the production proxy preserves `Host` for the same-origin checks.
-4. Decide whether to add self-serve account deletion or document a contact path
-   before launch.
+4. After a production account verifies its email, bootstrap the first admin with
+   `npm run grant-admin -- person@example.com` and smoke-test `/admin`, account
+   export, and account deletion.
 5. Move the app and Better Auth rate limiters to a shared store in Phase 5;
    keep CSP and the security headers work on the Phase 5 list.
+
+Phase 3.1 + 4A (account lifecycle and admin foundation) is complete on Neon
+`dev`:
+
+1. `/api/preferences` requires a verified session email on every method;
+   `/account` supports verified JSON export and password-confirmed self-serve
+   deletion; ban and delete hooks are covered by runtime tests.
+2. `/admin` provides DB-authorized overview, user management, read-only catalog
+   list, and create/edit forms; admin mutations are same-origin, rate limited,
+   audited, and catalog writes revalidate the `catalog` tag.
+3. `db:seed` skips admin-owned rows (`catalog_source = 'admin'`), and `/match`
+   mobile places the account panel below the form/results while desktop order
+   is unchanged.
+4. At deploy time, migrate `0003`, bootstrap the first admin via `grant-admin`,
+   and smoke-test admin/export/delete flows on the production URL.
 
 ---
 
@@ -1632,7 +1831,7 @@ TURNSTILE_SECRET_KEY        # optional, later
 NEXT_PUBLIC_TURNSTILE_SITE_KEY
 ```
 
-Never commit values. `.env*` is git-ignored; only `.env.example` (names, no secrets) is tracked.
+Never commit values. `.env*` is git-ignored; only `.env.example` (names, no secrets) is tracked. Admin role is not an environment variable: it is stored on `users.role` and bootstrapped with `npm run grant-admin -- <email>`.
 
 ---
 
@@ -1650,6 +1849,7 @@ npm run db:generate   # new migration from lib/db/schema.ts
 npm run db:migrate    # apply migrations (DIRECT_DATABASE_URL, else DATABASE_URL)
 npm run db:seed       # migrate + seed; uses PGlite when no URL is set
 npm run db:studio     # Drizzle Studio
+npm run grant-admin -- person@example.com  # promote a verified account to admin
 ```
 
 Before any implementation, read `AGENTS.md` and the relevant files under `node_modules/next/dist/docs/`.

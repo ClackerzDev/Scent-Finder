@@ -7,9 +7,11 @@ budget.
 The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
 finder and detail pages through a server-only data access layer. One recommender
 sits on top of it: a four-step preference flow at `/match`. Optional email
-accounts can save one brief and load it back into Match; matching itself stays
-anonymous and stateless. Feedback and moderation are planned in `DEVLOG.md`,
-which is the project's working memory and handoff document.
+accounts can save one brief, export their data, or delete their account;
+matching itself stays anonymous and stateless. A database-authorized admin
+dashboard at `/admin` manages users and the catalog. Feedback and submission
+moderation are still planned in `DEVLOG.md`, which is the project's working
+memory and handoff document.
 
 ## Stack
 
@@ -37,6 +39,7 @@ npm run db:generate # generate a Drizzle migration from lib/db/schema.ts
 npm run db:migrate  # apply migrations to DIRECT_DATABASE_URL (or DATABASE_URL)
 npm run db:seed     # migrate + seed the same database
 npm run db:studio   # open Drizzle Studio against the configured database
+npm run grant-admin -- <email> # promote a verified account to admin
 ```
 
 ## Environment
@@ -69,6 +72,12 @@ exempt from the email requirement so CI can prerender without secrets. Local
 development falls back to `http://localhost:3000` and a development-only secret,
 and logs verification and reset links to the server console instead of sending
 email. Never reuse the development secret or share real values.
+
+Admin access is not controlled by an environment allowlist or a seeded
+password. It lives in Postgres on `users.role`. After an account verifies its
+email, promote it once from the command line with
+`npm run grant-admin -- person@example.com`; later promotions, demotions, bans,
+and deletions happen in `/admin/users`.
 
 ### Neon CLI setup
 
@@ -112,9 +121,10 @@ ingredient list, so a match is never a guarantee of safety.
 
 Accounts are optional and used only to keep one saved brief across browsers.
 
-- `/account` handles sign-up, email verification, sign-in, sign-out, and password
-  reset. Sign-up returns a generic "check your inbox" response; verification
-  and reset links are emailed through Resend in production.
+- `/account` handles sign-up, email verification, sign-in, sign-out, password
+  reset, saved-brief view/load/delete, JSON account export, and permanent
+  account deletion. Sign-up returns a generic "check your inbox" response;
+  verification and reset links are emailed through Resend in production.
 - Signed-in users save explicitly from `/match` ("Save to account"). If the
   account already has a different brief, the UI asks before overwriting and
   offers to load the account brief instead. Loading a brief mirrors it to
@@ -122,9 +132,19 @@ Accounts are optional and used only to keep one saved brief across browsers.
 - `GET`/`PUT`/`DELETE /api/preferences` read, replace, and delete the signed-in
   user's brief. Every request resolves the user from the Better Auth session
   cookie; a browser-supplied user id is never trusted. Signed-out requests get
-  `401`. `PUT` reuses the canonical `RecommendationPreferences` schema, rejects
-  unknown catalog notes/families/occasions with `422`, caps bodies at 8 KB, and
-  checks same-origin on writes.
+  `401`, and sessions without a verified email get `403`
+  `{ "error": "email_not_verified" }`. `PUT` reuses the canonical
+  `RecommendationPreferences` schema, rejects unknown catalog
+  notes/families/occasions with `422`, caps bodies at 8 KB, and checks
+  same-origin on writes.
+- `GET /api/account/export` is a verified-user, session-scoped download with
+  `Content-Disposition: attachment`, `Cache-Control: no-store`, and `nosniff`.
+  It returns `{ exportedAt, account, savedBrief }` and never includes password
+  hashes, sessions, linked accounts, or verification tokens.
+- Account deletion on `/account` requires typing the account email and entering
+  the current password via Better Auth's `deleteUser`. Sessions, linked
+  credentials, and the saved brief cascade from the user row; the last active
+  admin cannot be deleted.
 - Saved briefs are stored relationally in `user_preferences`,
   `user_note_preferences`, `user_family_preferences`, and `user_tag_preferences`
   (migration `drizzle/0002_lush_red_hulk.sql`) and reconstructed in the same
@@ -132,6 +152,32 @@ Accounts are optional and used only to keep one saved brief across browsers.
 - Auth secrets are server-only; the browser talks to `/api/auth/*` through
   `lib/auth-client.ts`. Anonymous matching remains stateless and never touches
   the account or saved-brief tables.
+
+## Admin dashboard
+
+`/admin` is a `noindex` admin area for verified, unbanned users whose database
+`role` is `admin`. Every admin page and API request re-reads the session user
+and `users.role` from Postgres; a session cookie or client-supplied role is never
+trusted.
+
+- `/admin` — overview counts, newest accounts, and recent audit entries.
+- `/admin/users` — searchable, paginated account list with promote, demote, ban,
+  unban, and delete actions. Saved-brief answers are never selected or shown.
+- `/admin/fragrances` — paginated read-only catalog list with search, status
+  (`published`, `draft`, `archived`), and source (`seed`, `admin`) filters.
+- `/admin/fragrances/new` and `/admin/fragrances/[id]` — create/edit form for
+  identity, pricing, status, season, performance presets, pyramid notes,
+  families, occasions, and brand selection. Notes, families, and occasions use
+  existing catalog vocabularies; brands can be selected or created inline.
+- Admin mutations enforce same-origin checks, rate limits, body caps, and Zod
+  validation, write an `admin_audit_log` row in the same transaction, and never
+  log credentials or saved-brief contents. An active admin is verified,
+  unbanned, and `role = 'admin'`. The last active admin cannot be banned,
+  demoted, or deleted; admins cannot ban or delete themselves through the admin
+  API, and self-serve deletion enforces the same last-admin rule.
+- Banning ends the target's existing sessions immediately, and the Better Auth
+  session hook blocks new sessions for banned accounts. Admins are bootstrapped
+  only from the CLI (`npm run grant-admin -- person@example.com`).
 
 ## Catalog data
 
@@ -141,6 +187,9 @@ Accounts are optional and used only to keep one saved brief across browsers.
   to write an inconsistent catalog.
 - `lib/db/schema.ts` — Drizzle schema and the source of truth for migrations.
 - `drizzle/` — checked-in SQL migrations.
+- Seeding is source-aware: `lib/seed/seed-database.ts` only updates and deletes
+  fragrances whose `catalog_source` is `seed`. Admin-created or admin-edited
+  rows are `admin`-owned and are skipped even when they share a seed slug.
 
 Prices are indicative Philippine retail estimates for the listed bottle, dated
 `2026-12-12`. They are **not quotes** and will drift; check the retailer before

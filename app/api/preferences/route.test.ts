@@ -95,6 +95,21 @@ describe("GET /api/preferences", () => {
     expect(mocks.getSavedPreferences).not.toHaveBeenCalled();
   });
 
+  it("returns 403 for an unverified session and never touches the DAL", async () => {
+    mocks.getSessionUser.mockResolvedValue({
+      id: "user-1",
+      email: "person@example.com",
+      emailVerified: false,
+    });
+    const response = await GET(request("GET"));
+    expect(response.status).toBe(403);
+    expect(await readJson(response)).toEqual({
+      error: "email_not_verified",
+    });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(mocks.getSavedPreferences).not.toHaveBeenCalled();
+  });
+
   it("returns the signed-in user's saved brief", async () => {
     const response = await GET(request("GET"));
     expect(response.status).toBe(200);
@@ -152,6 +167,20 @@ describe("PUT /api/preferences", () => {
     mocks.getSessionUser.mockResolvedValue(null);
     const response = await PUT(request("PUT", { body: preferences }));
     expect(response.status).toBe(401);
+    expect(mocks.saveUserPreferences).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for an unverified session and never writes", async () => {
+    mocks.getSessionUser.mockResolvedValue({
+      id: "user-1",
+      email: "person@example.com",
+      emailVerified: false,
+    });
+    const response = await PUT(request("PUT", { body: preferences }));
+    expect(response.status).toBe(403);
+    expect(await readJson(response)).toEqual({
+      error: "email_not_verified",
+    });
     expect(mocks.saveUserPreferences).not.toHaveBeenCalled();
   });
 
@@ -292,6 +321,20 @@ describe("DELETE /api/preferences", () => {
     mocks.getSessionUser.mockResolvedValue(null);
     const response = await DELETE(request("DELETE"));
     expect(response.status).toBe(401);
+    expect(mocks.deleteUserPreferences).not.toHaveBeenCalled();
+  });
+
+  it("returns 403 for an unverified session", async () => {
+    mocks.getSessionUser.mockResolvedValue({
+      id: "user-1",
+      email: "person@example.com",
+      emailVerified: false,
+    });
+    const response = await DELETE(request("DELETE"));
+    expect(response.status).toBe(403);
+    expect(await readJson(response)).toEqual({
+      error: "email_not_verified",
+    });
     expect(mocks.deleteUserPreferences).not.toHaveBeenCalled();
   });
 

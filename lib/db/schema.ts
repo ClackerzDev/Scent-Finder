@@ -5,6 +5,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -52,6 +53,8 @@ export const familyPreferenceSentimentEnum = pgEnum(
   "family_preference_sentiment",
   ["love", "avoid", "required"]
 );
+export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
+export const catalogSourceEnum = pgEnum("catalog_source", ["seed", "admin"]);
 
 export const brands = pgTable(
   "brands",
@@ -95,6 +98,12 @@ export const fragrances = pgTable(
     sillageLevel: integer("sillage_level").notNull().default(3),
     description: text("description").notNull(),
     status: fragranceStatusEnum("status").notNull().default("published"),
+    /**
+     * Who owns the row: `seed` rows follow data/seed/catalog.ts; `admin` rows
+     * (and edited rows once saved from the dashboard) are left alone by the
+     * seeder. `seedDatabase` only updates/deletes `seed` rows.
+     */
+    catalogSource: catalogSourceEnum("catalog_source").notNull().default("seed"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -291,6 +300,11 @@ export const users = pgTable("users", {
   email: text("email").notNull(),
   emailVerified: boolean("email_verified").default(false).notNull(),
   image: text("image"),
+  /** Application-level admin gate. Every admin route re-reads this column. */
+  role: userRoleEnum("role").notNull().default("user"),
+  banned: boolean("banned").notNull().default(false),
+  banReason: text("ban_reason"),
+  bannedAt: timestamp("banned_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
     .notNull(),
@@ -429,6 +443,36 @@ export const userTagPreferences = pgTable("user_tag_preferences", {
   primaryKey({ columns: [table.userId, table.tagId] }),
   index("user_tag_preferences_tag_id_idx").on(table.tagId),
 ]);
+
+/**
+ * Immutable trail of admin mutations. Actor email is snapshotted so the log
+ * stays readable if an admin account is later deleted; deleted target users are
+ * referenced by id only, never by email, so account deletion is not undone by
+ * an audit row. Metadata must never contain credentials, sessions, or saved
+ * brief answers.
+ */
+export const adminAuditLog = pgTable(
+  "admin_audit_log",
+  {
+    id: serial("id").primaryKey(),
+    actorUserId: text("actor_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    actorEmail: text("actor_email").notNull(),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id"),
+    summary: text("summary").notNull(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("admin_audit_log_created_at_idx").on(table.createdAt),
+    index("admin_audit_log_actor_user_id_idx").on(table.actorUserId),
+  ]
+);
 
 export type BrandRow = typeof brands.$inferSelect;
 export type FragranceRow = typeof fragrances.$inferSelect;
