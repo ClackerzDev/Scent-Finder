@@ -29,6 +29,13 @@
       "when": 1797569415351,
       "tag": "0003_dusty_black_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797753009421,
+      "tag": "0004_third_radioactive_man",
+      "breakpoints": true
     }
   ]
 }

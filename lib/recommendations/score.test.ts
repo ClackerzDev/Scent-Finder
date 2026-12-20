@@ -418,3 +418,165 @@ describe("recommend", () => {
     expect(response.totalCandidates).toBe(0);
   });
 });
+
+describe("feedback ranking layer", () => {
+  const basePreferences = preferences({ loveNotes: ["vanilla"] });
+  const midVanilla = candidate({
+    id: 39,
+    name: "Mid Vanilla",
+    notes: [{ ...notes.vanilla, strength: 4, isDominant: false }],
+  });
+
+  function basePercent(target: RecommendationCandidate): number {
+    const response = recommend([target], basePreferences);
+    return response.results[0]?.matchPercent ?? 0;
+  }
+
+  it("leaves anonymous responses unchanged with no feedback metadata", () => {
+    const anonymous = recommend([warmVanilla, softVanilla], basePreferences);
+    expect(anonymous.feedbackApplied).toBeUndefined();
+    expect(anonymous.feedbackAdjustmentVersion).toBeUndefined();
+    expect("feedbackApplied" in anonymous).toBe(false);
+
+    const emptyMap = recommend(
+      [warmVanilla, softVanilla],
+      basePreferences,
+      new Map()
+    );
+    expect(emptyMap.feedbackApplied).toBeUndefined();
+    expect(emptyMap).toEqual(anonymous);
+  });
+
+  it("adds +4 for wishlist, exempting it from the tried/owned penalty", () => {
+    const base = basePercent(midVanilla);
+    expect(base).toBe(80);
+    const response = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: true, tried: true, owned: true, sentiment: null }],
+    ]));
+    expect(response.results[0].matchPercent).toBe(base + 4);
+    expect(response.feedbackApplied).toBe(true);
+    expect(response.feedbackAdjustmentVersion).toBe("feedback-v1");
+  });
+
+  it("applies -8 once for tried or owned when not wishlisted", () => {
+    const base = basePercent(midVanilla);
+
+    const tried = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: false, tried: true, owned: false, sentiment: null }],
+    ]));
+    expect(tried.results[0].matchPercent).toBe(base - 8);
+
+    const both = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: false, tried: true, owned: true, sentiment: null }],
+    ]));
+    expect(both.results[0].matchPercent).toBe(base - 8);
+
+    const owned = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: false, tried: false, owned: true, sentiment: null }],
+    ]));
+    expect(owned.results[0].matchPercent).toBe(base - 8);
+  });
+
+  it("applies -10 for dislike and stacks with wishlist or tried/owned", () => {
+    const base = basePercent(midVanilla);
+
+    const dislike = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: false, tried: false, owned: false, sentiment: "dislike" }],
+    ]));
+    expect(dislike.results[0].matchPercent).toBe(base - 10);
+
+    const wishlistDislike = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: true, tried: false, owned: false, sentiment: "dislike" }],
+    ]));
+    expect(wishlistDislike.results[0].matchPercent).toBe(base - 6);
+
+    const triedDislike = recommend([midVanilla], basePreferences, new Map([
+      [midVanilla.id, { wishlist: false, tried: true, owned: false, sentiment: "dislike" }],
+    ]));
+    expect(triedDislike.results[0].matchPercent).toBe(base - 18);
+  });
+
+  it("records love and like without changing the score", () => {
+    const base = basePercent(midVanilla);
+    for (const sentiment of ["love", "like"] as const) {
+      const response = recommend([midVanilla], basePreferences, new Map([
+        [midVanilla.id, { wishlist: false, tried: false, owned: false, sentiment }],
+      ]));
+      expect(response.results[0].matchPercent).toBe(base);
+      expect(response.feedbackApplied).toBe(true);
+    }
+  });
+
+  it("re-ranks after adjustment and keeps rules-v2 as the base version", () => {
+    const strong = candidate({
+      id: 40,
+      name: "Strong Vanilla",
+      notes: [{ ...notes.vanilla, strength: 4, isDominant: false }],
+    });
+    const softer = candidate({
+      id: 41,
+      name: "Softer Vanilla",
+      notes: [{ ...notes.vanilla, strength: 3, isDominant: true }],
+    });
+
+    const before = recommend([strong, softer], basePreferences);
+    expect(before.results.map((r) => r.fragrance.name)).toEqual([
+      "Strong Vanilla",
+      "Softer Vanilla",
+    ]);
+    expect(before.results.map((r) => r.matchPercent)).toEqual([80, 75]);
+
+    const after = recommend([strong, softer], basePreferences, new Map([
+      [strong.id, { wishlist: false, tried: false, owned: false, sentiment: "dislike" }],
+    ]));
+    expect(after.algorithmVersion).toBe("rules-v2");
+    expect(after.results.map((r) => r.fragrance.name)).toEqual([
+      "Softer Vanilla",
+      "Strong Vanilla",
+    ]);
+    expect(after.results.map((r) => r.matchPercent)).toEqual([75, 70]);
+  });
+
+  it("applies the floor after the adjustment hides low scorers and shows boosted ones", () => {
+    const low = candidate({
+      id: 42,
+      name: "Low Vanilla",
+      notes: [{ ...notes.vanilla, strength: 1, isDominant: false }],
+    });
+    expect(recommend([low], basePreferences).results[0].matchPercent).toBe(20);
+
+    const hidden = recommend([low], basePreferences, new Map([
+      [low.id, { wishlist: false, tried: true, owned: false, sentiment: null }],
+    ]));
+    expect(hidden.results).toEqual([]);
+
+    const boosted = recommend([low], basePreferences, new Map([
+      [low.id, { wishlist: true, tried: false, owned: false, sentiment: null }],
+    ]));
+    expect(boosted.results[0].matchPercent).toBe(24);
+  });
+
+  it("caps adjusted scores at 99 and never drops below zero", () => {
+    const perfect = candidate({
+      id: 43,
+      name: "Perfect Vanilla",
+      notes: [{ ...notes.vanilla, strength: 5, isDominant: true }],
+    });
+    expect(recommend([perfect], basePreferences).results[0].matchPercent).toBe(99);
+
+    const wishlisted = recommend([perfect], basePreferences, new Map([
+      [perfect.id, { wishlist: true, tried: false, owned: false, sentiment: null }],
+    ]));
+    expect(wishlisted.results[0].matchPercent).toBe(MAX_MATCH_PERCENT);
+
+    const low = candidate({
+      id: 44,
+      name: "Very Low Vanilla",
+      notes: [{ ...notes.vanilla, strength: 1, isDominant: false }],
+    });
+    const crushed = recommend([low], basePreferences, new Map([
+      [low.id, { wishlist: false, tried: true, owned: true, sentiment: "dislike" }],
+    ]));
+    expect(crushed.results).toEqual([]);
+  });
+});

@@ -227,3 +227,36 @@ export const adminUserActionSchema = z.discriminatedUnion("action", [
 ]);
 
 export type AdminUserActionInput = z.infer<typeof adminUserActionSchema>;
+
+export const adminSubmissionActionSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.literal("approve"),
+      reviewNote: z
+        .string()
+        .trim()
+        .max(
+          500,
+          "Keep the review note to 500 characters or fewer."
+        )
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("reject"),
+      reviewNote: z
+        .string()
+        .trim()
+        .max(
+          500,
+          "Keep the review note to 500 characters or fewer."
+        )
+        .optional(),
+    })
+    .strict(),
+]);
+
+export type AdminSubmissionActionInput = z.infer<
+  typeof adminSubmissionActionSchema
+>;

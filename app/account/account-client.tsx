@@ -14,6 +14,11 @@ import {
 } from "@/components/preference-summary";
 import { safeNextPath } from "@/lib/account/next-path";
 import { authClient } from "@/lib/auth-client";
+import { fetchFeedback } from "@/lib/feedback/client";
+import {
+  FEEDBACK_SENTIMENT_LABELS,
+  type FragranceFeedbackItem,
+} from "@/lib/feedback/types";
 import {
   deleteAccountPreferences,
   fetchAccountPreferences,
@@ -49,6 +54,12 @@ interface BriefState {
   userId: string | null;
   status: "idle" | "loading" | "ready" | "error";
   saved: SavedPreferences | null;
+}
+
+interface FeedbackState {
+  userId: string | null;
+  status: "idle" | "loading" | "ready" | "error";
+  items: FragranceFeedbackItem[];
 }
 
 const LONGEVITY_LABELS: Record<string, string> = {
@@ -234,6 +245,12 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [briefNotice, setBriefNotice] = useState<Notice | null>(null);
 
+  const [feedback, setFeedback] = useState<FeedbackState>({
+    userId: null,
+    status: "idle",
+    items: [],
+  });
+
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteAccountBusy, setDeleteAccountBusy] = useState(false);
@@ -280,6 +297,37 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
       controller.abort();
     };
   }, [userId, isResetting, userEmailVerified, refetchSession]);
+
+  useEffect(() => {
+    if (!userId || isResetting || !userEmailVerified) return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    void fetchFeedback({ signal: controller.signal }).then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        setFeedback({ userId, status: "ready", items: result.data });
+      } else if (result.code === "unauthorized") {
+        setFeedback({ userId, status: "idle", items: [] });
+        void refetchSession();
+      } else if (result.code !== "aborted") {
+        setFeedback({ userId, status: "error", items: [] });
+      }
+    });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [userId, isResetting, userEmailVerified, refetchSession]);
+
+  const feedbackState: FeedbackState =
+    userId && userEmailVerified && !isResetting
+      ? feedback.userId === userId && feedback.status !== "idle"
+        ? feedback
+        : { userId, status: "loading", items: [] }
+      : { userId: null, status: "idle", items: [] };
 
   // Treat "not fetched for this user yet" as loading without writing state
   // from an effect body. A brief fetched for a previous user is never shown.
@@ -587,6 +635,7 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
     }
 
     setBrief({ userId: null, status: "idle", saved: null });
+    setFeedback({ userId: null, status: "idle", items: [] });
     setBriefNotice(null);
     setConfirmDelete(false);
     setDeleteConfirmEmail("");
@@ -758,6 +807,7 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
     setDeletePassword("");
     setDeleteAccountError(null);
     setBrief({ userId: null, status: "idle", saved: null });
+    setFeedback({ userId: null, status: "idle", items: [] });
     setBriefNotice(null);
     setConfirmDelete(false);
     setMode("signin");
@@ -1204,6 +1254,9 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
                   Admin dashboard
                 </Link>
               ) : null}
+              <Link href="/submit" className={secondaryButtonClass}>
+                Suggest a fragrance
+              </Link>
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
@@ -1385,6 +1438,113 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
         </section>
 
         <section
+          aria-labelledby="feedback-heading"
+          className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-9"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.26em] text-bone/55">
+                Personal
+              </p>
+              <h2
+                id="feedback-heading"
+                className="mt-2 text-lg font-semibold text-bone"
+              >
+                Your feedback
+              </h2>
+            </div>
+            {feedbackState.status === "ready" && feedbackState.items.length > 0 ? (
+              <p className="text-[10px] uppercase tracking-[0.16em] text-bone/40">
+                {feedbackState.items.length}{" "}
+                {feedbackState.items.length === 1 ? "fragrance" : "fragrances"}
+              </p>
+            ) : null}
+          </div>
+
+          {!userEmailVerified ? (
+            <p className="mt-4 text-sm leading-relaxed text-bone/55">
+              Verify your email address first. Feedback is available once your
+              account is verified.
+            </p>
+          ) : null}
+
+          {userEmailVerified && feedbackState.status === "loading" ? (
+            <p role="status" className="mt-4 text-[11px] text-bone/45">
+              Loading your feedback…
+            </p>
+          ) : null}
+
+          {userEmailVerified && feedbackState.status === "error" ? (
+            <div className="mt-4">
+              <StatusMessage tone="error">
+                We couldn&apos;t load your feedback right now. Refresh the page
+                to try again.
+              </StatusMessage>
+            </div>
+          ) : null}
+
+          {feedbackState.status === "ready" &&
+          feedbackState.items.length === 0 ? (
+            <div className="mt-4">
+              <p className="text-sm leading-relaxed text-bone/55">
+                No feedback yet. Open a fragrance or your Match results to
+                wishlist scents, mark them tried or owned, or record a quick
+                impression.
+              </p>
+              <Link
+                href="/match"
+                className={`${secondaryButtonClass} mt-4`}
+              >
+                Open Match
+              </Link>
+            </div>
+          ) : null}
+
+          {feedbackState.status === "ready" &&
+          feedbackState.items.length > 0 ? (
+            <ul className="mt-4 divide-y divide-white/[0.06]">
+              {feedbackState.items.map((item) => {
+                const tags: string[] = [];
+                if (item.wishlist) tags.push("Wishlist");
+                if (item.tried) tags.push("Tried");
+                if (item.owned) tags.push("Owned");
+                if (item.sentiment) {
+                  tags.push(FEEDBACK_SENTIMENT_LABELS[item.sentiment]);
+                }
+                return (
+                  <li
+                    key={item.fragranceId}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        href={`/scent/${item.slug}`}
+                        className="break-words text-sm font-semibold text-bone transition hover:text-champagne"
+                      >
+                        {item.name}
+                      </Link>
+                      <p className="mt-0.5 text-[10px] uppercase tracking-[0.18em] text-bone/45">
+                        {item.brand}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex h-6 items-center rounded-full border border-champagne/25 bg-champagne/[0.07] px-2.5 text-[9px] uppercase tracking-[0.14em] text-champagne/90"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </section>
+
+        <section
           aria-labelledby="account-data-heading"
           className="rounded-3xl border border-white/10 bg-white/[0.02] p-6 md:p-9"
         >
@@ -1398,9 +1558,9 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
             Export account data
           </h2>
           <p className="mt-3 max-w-xl text-sm leading-[1.75] text-bone/55">
-            Download a JSON copy of your account details and saved brief. The
-            export never includes your password, sessions, or verification
-            tokens.
+            Download a JSON copy of your account details, saved brief,
+            fragrance feedback, and suggestions. The export never includes your
+            password, sessions, or verification tokens.
           </p>
           {userEmailVerified ? (
             <>
@@ -1441,9 +1601,9 @@ export function AccountClient({ options }: { options: RecommendationOptions }) {
             Delete account
           </h2>
           <p className="mt-3 max-w-xl text-sm leading-[1.75] text-bone/55">
-            Permanently delete your account, saved brief, sessions, and sign-in
-            data. This cannot be undone. Answers saved in this browser stay on
-            this device.
+            Permanently delete your account, saved brief, fragrance feedback,
+            suggestions, sessions, and sign-in data. This cannot be undone.
+            Answers saved in this browser stay on this device.
           </p>
           {isAdminUser(user) ? (
             <p className="mt-2 text-[11px] leading-relaxed text-bone/45">

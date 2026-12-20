@@ -7,11 +7,12 @@ budget.
 The catalog now lives in Postgres. A curated seed of 25 fragrances powers the
 finder and detail pages through a server-only data access layer. One recommender
 sits on top of it: a four-step preference flow at `/match`. Optional email
-accounts can save one brief, export their data, or delete their account;
-matching itself stays anonymous and stateless. A database-authorized admin
-dashboard at `/admin` manages users and the catalog. Feedback and submission
-moderation are still planned in `DEVLOG.md`, which is the project's working
-memory and handoff document.
+accounts can save one brief, keep personal fragrance feedback (wishlist, tried,
+owned, and love/like/dislike), suggest missing fragrances, export their data, or
+delete their account; matching itself stays anonymous and stateless unless a
+verified session with feedback is present. A database-authorized admin
+dashboard at `/admin` manages users, the catalog, and fragrance suggestions.
+See `DEVLOG.md` for the project's working memory and handoff notes.
 
 ## Stack
 
@@ -122,9 +123,10 @@ ingredient list, so a match is never a guarantee of safety.
 Accounts are optional and used only to keep one saved brief across browsers.
 
 - `/account` handles sign-up, email verification, sign-in, sign-out, password
-  reset, saved-brief view/load/delete, JSON account export, and permanent
-  account deletion. Sign-up returns a generic "check your inbox" response;
-  verification and reset links are emailed through Resend in production.
+  reset, saved-brief view/load/delete, a "Your feedback" summary, a link to
+  suggest fragrances, JSON account export, and permanent account deletion.
+  Sign-up returns a generic "check your inbox" response; verification and reset
+  links are emailed through Resend in production.
 - Signed-in users save explicitly from `/match` ("Save to account"). If the
   account already has a different brief, the UI asks before overwriting and
   offers to load the account brief instead. Loading a brief mirrors it to
@@ -139,12 +141,13 @@ Accounts are optional and used only to keep one saved brief across browsers.
   same-origin on writes.
 - `GET /api/account/export` is a verified-user, session-scoped download with
   `Content-Disposition: attachment`, `Cache-Control: no-store`, and `nosniff`.
-  It returns `{ exportedAt, account, savedBrief }` and never includes password
-  hashes, sessions, linked accounts, or verification tokens.
+  It returns `{ exportedAt, account, savedBrief, feedback, submissions }` and
+  never includes password hashes, sessions, linked accounts, verification
+  tokens, or admin review notes.
 - Account deletion on `/account` requires typing the account email and entering
   the current password via Better Auth's `deleteUser`. Sessions, linked
-  credentials, and the saved brief cascade from the user row; the last active
-  admin cannot be deleted.
+  credentials, the saved brief, fragrance feedback, and the user's suggestions
+  cascade from the user row; the last active admin cannot be deleted.
 - Saved briefs are stored relationally in `user_preferences`,
   `user_note_preferences`, `user_family_preferences`, and `user_tag_preferences`
   (migration `drizzle/0002_lush_red_hulk.sql`) and reconstructed in the same
@@ -152,6 +155,48 @@ Accounts are optional and used only to keep one saved brief across browsers.
 - Auth secrets are server-only; the browser talks to `/api/auth/*` through
   `lib/auth-client.ts`. Anonymous matching remains stateless and never touches
   the account or saved-brief tables.
+
+## Feedback and fragrance suggestions
+
+Feedback and suggestions require a signed-in account with a verified email.
+Signed-out visitors get a sign-in prompt; unverified sessions get a verification
+prompt. Ownership always comes from the Better Auth session, never from a
+request body or query parameter.
+
+- Fragrance feedback is one row per `(user, fragrance)` in
+  `user_fragrance_feedback` with `wishlist`, `tried`, `owned`, and an optional
+  `love | like | dislike` sentiment. A database check requires at least one
+  signal; clearing every signal deletes the row. Rows cascade when the account
+  or fragrance is deleted.
+- `GET /api/feedback` lists the signed-in user's feedback. `PUT
+  /api/feedback/[slug]` upserts feedback for a published fragrance and `DELETE
+  /api/feedback/[slug]` removes it. Routes enforce same-origin on writes, the
+  shared 60 requests/minute client rate limit, a 2 KB body cap, JSON content
+  type, and a strict Zod shape; malformed or unknown slugs return `404
+  fragrance_not_found`.
+- UI: `/scent/[slug]` has the full feedback panel, `/match` result cards have
+  compact controls that refetch recommendations immediately after a change, and
+  `/account` shows a "Your feedback" summary.
+- Feedback-aware ranking (`feedback-v1`) applies only to verified signed-in
+  users whose feedback map is non-empty: wishlist `+4` (and exempt from the
+  tried/owned penalty), tried or owned `−8` once when not wishlisted, dislike
+  `−10`; love and like are recorded but do not change the score in v1.
+  Adjustments happen before the 99% cap, 20% relevance floor, sort, and
+  10-result slice. `algorithmVersion` stays `rules-v2`; responses add
+  `feedbackApplied: true` and `feedbackAdjustmentVersion: "feedback-v1"` only
+  when feedback was applied. Anonymous, unverified, or feedback-lookup-failure
+  requests fall back to the unchanged anonymous response.
+- `/submit` lets verified members suggest a missing fragrance (name, brand,
+  optional notes/context, up to 1,000 characters) and shows their own
+  suggestions with status. `GET /api/submissions` lists their own rows; `POST
+  /api/submissions` creates a pending row after the same origin/rate-limit/8 KB
+  body-cap/JSON guards and a confirmation checkbox. Duplicate pending
+  suggestions for the same name and brand (case-insensitive, per user) and more
+  than five pending suggestions per account return `409`
+  (`duplicate_pending` / `pending_limit`). Suggestions are never published
+  automatically; an admin curates structured catalog fields separately.
+- The account export includes the user's own feedback and suggestions without
+  admin review notes; deleting the account removes them.
 
 ## Admin dashboard
 
@@ -169,6 +214,18 @@ trusted.
   identity, pricing, status, season, performance presets, pyramid notes,
   families, occasions, and brand selection. Notes, families, and occasions use
   existing catalog vocabularies; brands can be selected or created inline.
+  `/admin/fragrances/new?submission=<id>` prefills name, brand, and slug from a
+  suggestion and shows its notes/context as a reference without auto-filling
+  the description.
+- `/admin/submissions` — suggestion queue with pending/approved/rejected/all
+  tabs and counts, search, and pagination. Each item shows the submitter's email
+  and name (or "Deleted account" for legacy rows), optional notes/context, and
+  any review note. `PATCH /api/admin/submissions/[id]` approves or rejects a
+  pending suggestion with an optional 500-character review note, locks the row
+  in a transaction, writes a `submission.approve` or `submission.reject` audit
+  row, and returns `409 already_reviewed` if another admin already decided it.
+  The "Create fragrance" link opens the prefilled admin form; approval alone
+  never publishes a catalog row.
 - Admin mutations enforce same-origin checks, rate limits, body caps, and Zod
   validation, write an `admin_audit_log` row in the same transaction, and never
   log credentials or saved-brief contents. An active admin is verified,

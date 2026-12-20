@@ -1,5 +1,10 @@
 import type { NoteFamily } from "../catalog/types";
 import { formatPrice } from "../config";
+import {
+  FEEDBACK_ADJUSTMENT_VERSION,
+  feedbackScoreAdjustment,
+  type FeedbackRankingInput,
+} from "../feedback/types";
 import type {
   CandidateNote,
   ExclusionReason,
@@ -325,7 +330,8 @@ function buildReasons(
 
 export function recommend(
   candidates: RecommendationCandidate[],
-  preferences: RecommendationPreferences
+  preferences: RecommendationPreferences,
+  feedbackByFragranceId?: ReadonlyMap<number, FeedbackRankingInput>
 ): RecommendationResponse {
   const excluded: ExclusionSummary = {
     avoid: 0,
@@ -334,6 +340,8 @@ export function recommend(
     audience: 0,
     total: 0,
   };
+  const hasFeedback =
+    feedbackByFragranceId !== undefined && feedbackByFragranceId.size > 0;
 
   const scored: RecommendationMatch[] = [];
   const sortKeys = new Map<string, number[]>();
@@ -430,9 +438,13 @@ export function recommend(
           ) / totalWeight
         : 0;
 
+    // Feedback is layered on top of the unchanged rules-v2 percentage and
+    // applied before the 99% cap, 20% floor, sorting, and 10-result limit.
+    const feedback = feedbackByFragranceId?.get(candidate.id);
+    const adjustment = feedback ? feedbackScoreAdjustment(feedback) : 0;
     const matchPercent = Math.max(
       0,
-      Math.min(MAX_MATCH_PERCENT, Math.round(raw * 100))
+      Math.min(MAX_MATCH_PERCENT, Math.round(raw * 100) + adjustment)
     );
 
     const wantedFamilies = new Set(preferences.families);
@@ -503,5 +515,11 @@ export function recommend(
       .slice(0, MAX_MATCHES),
     excluded,
     totalCandidates: candidates.length,
+    ...(hasFeedback
+      ? {
+          feedbackApplied: true,
+          feedbackAdjustmentVersion: FEEDBACK_ADJUSTMENT_VERSION,
+        }
+      : {}),
   };
 }

@@ -15,6 +15,9 @@ import {
 } from "@/components/preference-summary";
 import type { NoteFamily, Occasion } from "@/lib/catalog/types";
 import { formatPrice } from "@/lib/config";
+import { FeedbackControls } from "@/components/feedback-controls";
+import { fetchFeedback } from "@/lib/feedback/client";
+import type { FragranceFeedbackInput } from "@/lib/feedback/types";
 import {
   fetchAccountPreferences,
   putAccountPreferences,
@@ -67,8 +70,16 @@ type View = "quiz" | "results";
 type AccountState =
   | { status: "loading" }
   | { status: "signed-out" }
+  | { status: "unverified" }
   | { status: "unavailable" }
   | { status: "signed-in"; email: string; saved: SavedPreferences | null };
+
+type MatchFeedbackState =
+  | { status: "loading" }
+  | { status: "signed-out" }
+  | { status: "unverified" }
+  | { status: "unavailable" }
+  | { status: "ready"; bySlug: Record<string, FragranceFeedbackInput> };
 
 interface AccountNotice {
   tone: "success" | "error";
@@ -723,6 +734,18 @@ function AccountBriefPanel({
         </div>
       ) : null}
 
+      {account.status === "unverified" ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-xl text-[11px] leading-relaxed text-bone/55">
+            Verify your email address to save this brief and feedback to your
+            account. Matching still works while you wait.
+          </p>
+          <Link href="/account" className={secondaryButton}>
+            Verify email
+          </Link>
+        </div>
+      ) : null}
+
       {account.status === "unavailable" ? (
         <p className="text-[11px] leading-relaxed text-bone/55">
           Account status is unavailable right now. Matching still works without
@@ -847,9 +870,15 @@ function AccountBriefPanel({
 function MatchCard({
   match,
   rank,
+  feedbackState,
+  feedback,
+  onFeedbackChanged,
 }: {
   match: RecommendationMatch;
   rank: number;
+  feedbackState: MatchFeedbackState;
+  feedback: FragranceFeedbackInput | null;
+  onFeedbackChanged: (slug: string, next: FragranceFeedbackInput | null) => void;
 }) {
   const { fragrance } = match;
 
@@ -968,6 +997,36 @@ function MatchCard({
         ))}
       </ul>
 
+      {feedbackState.status === "ready" ? (
+        <FeedbackControls
+          slug={fragrance.slug}
+          fragranceName={fragrance.name}
+          initial={feedback}
+          variant="compact"
+          onChanged={(next) => onFeedbackChanged(fragrance.slug, next)}
+        />
+      ) : feedbackState.status === "signed-out" ? (
+        <p className="relative mt-4 border-t border-white/[0.07] pt-3 text-[10px] leading-relaxed text-bone/45">
+          <Link
+            href="/account?next=/match"
+            className="text-bone/70 underline underline-offset-4 transition hover:text-bone"
+          >
+            Sign in
+          </Link>{" "}
+          to save feedback and nudge your matches.
+        </p>
+      ) : feedbackState.status === "unverified" ? (
+        <p className="relative mt-4 border-t border-white/[0.07] pt-3 text-[10px] leading-relaxed text-bone/45">
+          <Link
+            href="/account"
+            className="text-bone/70 underline underline-offset-4 transition hover:text-bone"
+          >
+            Verify your email
+          </Link>{" "}
+          to save feedback and nudge your matches.
+        </p>
+      ) : null}
+
       <div className="relative mt-auto flex flex-wrap items-end justify-between gap-4 border-t border-white/[0.07] pt-4">
         <div>
           <p className="text-[9px] uppercase tracking-[0.22em] text-bone/40">
@@ -1043,6 +1102,11 @@ function MatchForm({
   const [account, setAccount] = useState<AccountState>({
     status: "loading",
   });
+  const [feedbackState, setFeedbackState] = useState<MatchFeedbackState>({
+    status: "loading",
+  });
+  const [reranking, setReranking] = useState(false);
+  const [rerankError, setRerankError] = useState<string | null>(null);
   const [accountNotice, setAccountNotice] = useState<AccountNotice | null>(
     null
   );
@@ -1119,8 +1183,8 @@ function MatchForm({
   }, [showMigrationNotice]);
 
   useEffect(() => {
-    // Reading the account state is optional: anonymous matching works even if
-    // this request fails. Nothing is written to the server from here.
+    // Reading the account and feedback state is optional: anonymous matching
+    // works even if these requests fail. Nothing is written from here.
     const controller = new AbortController();
     let active = true;
 
@@ -1135,11 +1199,35 @@ function MatchForm({
           });
         } else if (result.code === "unauthorized") {
           setAccount({ status: "signed-out" });
+        } else if (result.code === "email_not_verified") {
+          setAccount({ status: "unverified" });
         } else if (result.code !== "aborted") {
           setAccount({ status: "unavailable" });
         }
       }
     );
+
+    void fetchFeedback({ signal: controller.signal }).then((result) => {
+      if (!active) return;
+      if (result.ok) {
+        const bySlug: Record<string, FragranceFeedbackInput> = {};
+        for (const item of result.data) {
+          bySlug[item.slug] = {
+            wishlist: item.wishlist,
+            tried: item.tried,
+            owned: item.owned,
+            sentiment: item.sentiment,
+          };
+        }
+        setFeedbackState({ status: "ready", bySlug });
+      } else if (result.code === "unauthorized") {
+        setFeedbackState({ status: "signed-out" });
+      } else if (result.code === "email_not_verified") {
+        setFeedbackState({ status: "unverified" });
+      } else if (result.code !== "aborted") {
+        setFeedbackState({ status: "unavailable" });
+      }
+    });
 
     return () => {
       active = false;
@@ -1597,6 +1685,59 @@ function MatchForm({
     />
   );
 
+  const refreshRecommendations = async (
+    nextPreferences: RecommendationPreferences
+  ) => {
+    const parsed = recommendationRequestSchema.safeParse(nextPreferences);
+    if (!parsed.success) return;
+    setReranking(true);
+    setRerankError(null);
+    try {
+      const response = await fetch("/api/recommendations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed.data),
+        cache: "no-store",
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setRerankError(
+          response.status === 429
+            ? "Too many requests. Wait a moment, then try again."
+            : "We couldn't update your matches right now. Try again."
+        );
+        return;
+      }
+      if (!isRecommendationResponse(payload)) {
+        setRerankError("We received an unexpected response. Try again.");
+        return;
+      }
+      setResult(payload);
+    } catch {
+      setRerankError(
+        "We couldn't reach the matching service. Check your connection and try again."
+      );
+    } finally {
+      setReranking(false);
+    }
+  };
+
+  const handleFeedbackChanged = (
+    slug: string,
+    next: FragranceFeedbackInput | null
+  ) => {
+    setFeedbackState((current) => {
+      if (current.status !== "ready") return current;
+      const bySlug = { ...current.bySlug };
+      if (next) bySlug[slug] = next;
+      else delete bySlug[slug];
+      return { status: "ready", bySlug };
+    });
+    // The feedback write has already succeeded, so the refetch sees the new
+    // state and re-ranks with the same brief before applying floor/sort/slice.
+    void refreshRecommendations(preferences);
+  };
+
   if (options.notes.length === 0) {
     return (
       <main className="mx-auto w-full max-w-3xl px-6 py-12 md:px-10 md:py-16">
@@ -1627,6 +1768,10 @@ function MatchForm({
         preferences={preferences}
         noteBySlug={noteBySlug}
         accountPanel={accountPanel}
+        feedbackState={feedbackState}
+        reranking={reranking}
+        rerankError={rerankError}
+        onFeedbackChanged={handleFeedbackChanged}
         onEdit={() => {
           setView("quiz");
           setStep(0);
@@ -2326,6 +2471,10 @@ function ResultsView({
   preferences,
   noteBySlug,
   accountPanel,
+  feedbackState,
+  reranking,
+  rerankError,
+  onFeedbackChanged,
   onEdit,
   onReset,
 }: {
@@ -2333,6 +2482,10 @@ function ResultsView({
   preferences: RecommendationPreferences;
   noteBySlug: Map<string, RecommendationOptionNote>;
   accountPanel: ReactNode;
+  feedbackState: MatchFeedbackState;
+  reranking: boolean;
+  rerankError: string | null;
+  onFeedbackChanged: (slug: string, next: FragranceFeedbackInput | null) => void;
   onEdit: () => void;
   onReset: () => void;
 }) {
@@ -2455,15 +2608,42 @@ function ResultsView({
             <p className="text-[10px] uppercase tracking-[0.2em] text-bone/40">
               {shown} {shown === 1 ? "result" : "results"} ·{" "}
               {result.algorithmVersion}
+              {result.feedbackApplied ? " · feedback applied" : ""}
             </p>
           </div>
 
-          <div className="mt-5 grid gap-4 md:grid-cols-2">
+          {reranking ? (
+            <p role="status" className="mt-3 text-[11px] text-bone/45">
+              Updating matches with your feedback…
+            </p>
+          ) : null}
+          {rerankError ? (
+            <p
+              role="alert"
+              className="mt-3 rounded-xl border border-red-400/30 bg-red-400/10 px-4 py-2.5 text-[11px] leading-relaxed text-red-200"
+            >
+              {rerankError}
+            </p>
+          ) : null}
+
+          <div
+            className={`mt-5 grid gap-4 md:grid-cols-2 ${
+              reranking ? "opacity-70" : ""
+            }`}
+            aria-busy={reranking}
+          >
             {result.results.map((match, index) => (
               <MatchCard
                 key={match.fragrance.id}
                 match={match}
                 rank={index + 1}
+                feedbackState={feedbackState}
+                feedback={
+                  feedbackState.status === "ready"
+                    ? (feedbackState.bySlug[match.fragrance.slug] ?? null)
+                    : null
+                }
+                onFeedbackChanged={onFeedbackChanged}
               />
             ))}
           </div>

@@ -7,6 +7,8 @@ import {
 } from "@/components/admin/admin-access";
 import { AdminFragranceForm } from "@/components/admin/fragrance-form";
 import { getAdminCatalogOptions } from "@/lib/admin/fragrances-dal";
+import { getAdminSubmission } from "@/lib/admin/submissions-dal";
+import type { AdminSubmissionPrefill } from "@/lib/admin/types";
 import {
   adminPanelClass,
   adminSecondaryButtonClass,
@@ -16,7 +18,23 @@ import { getDb } from "@/lib/db/client";
 
 export const metadata = { title: "New fragrance" };
 
-async function NewFragranceBody() {
+type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
+
+function parseSubmissionParam(
+  params: { [key: string]: string | string[] | undefined }
+): number | null {
+  const raw = params.submission;
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof value !== "string" || !/^[1-9]\d{0,9}$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+async function NewFragranceBody({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
   const access = await getAdminPageAccess();
   if (access.status !== "ok") {
     return (
@@ -27,10 +45,26 @@ async function NewFragranceBody() {
     );
   }
 
+  const params = await searchParams;
+  const submissionId = parseSubmissionParam(params);
+
   let options;
+  let prefill: AdminSubmissionPrefill | null = null;
   try {
     const db = await getDb();
-    options = await getAdminCatalogOptions(db);
+    const [catalogOptions, submission] = await Promise.all([
+      getAdminCatalogOptions(db),
+      submissionId !== null ? getAdminSubmission(db, submissionId) : null,
+    ]);
+    options = catalogOptions;
+    if (submission) {
+      prefill = {
+        id: submission.id,
+        name: submission.name,
+        brandName: submission.brandName,
+        notesText: submission.notesText,
+      };
+    }
   } catch (error) {
     console.error(
       "[admin] failed to load catalog options:",
@@ -76,23 +110,72 @@ async function NewFragranceBody() {
         </Link>
       </header>
 
+      {prefill ? (
+        <section
+          aria-labelledby="submission-reference-heading"
+          className={`mt-8 ${adminPanelClass}`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.26em] text-champagne/80">
+                Prefilled from suggestion #{prefill.id}
+              </p>
+              <h2
+                id="submission-reference-heading"
+                className="mt-2 text-sm font-semibold text-bone"
+              >
+                {prefill.name} · {prefill.brandName}
+              </h2>
+            </div>
+            <Link
+              href="/admin/submissions"
+              className={adminTextButtonClass}
+            >
+              Back to submissions
+            </Link>
+          </div>
+          {prefill.notesText ? (
+            <p className="mt-3 whitespace-pre-wrap break-words rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-3 text-[12px] leading-relaxed text-bone/70">
+              {prefill.notesText}
+            </p>
+          ) : null}
+          <p className="mt-3 text-[11px] leading-relaxed text-bone/45">
+            Name and brand are prefilled from the suggestion. Verify the
+            details and curate every other field yourself before saving.
+          </p>
+        </section>
+      ) : submissionId !== null ? (
+        <p
+          role="status"
+          className="mt-8 rounded-xl border border-amber-300/25 bg-amber-300/10 px-4 py-3 text-[11px] leading-relaxed text-amber-100/85"
+        >
+          Suggestion #{submissionId} could not be found, so the form starts
+          empty.
+        </p>
+      ) : null}
+
       <div className="mt-8">
         <AdminFragranceForm
-          key="new"
+          key={prefill ? `new-${prefill.id}` : "new"}
           mode="create"
           options={options}
           record={null}
           today={today}
+          prefill={prefill}
         />
       </div>
     </main>
   );
 }
 
-export default function AdminNewFragrancePage() {
+export default function AdminNewFragrancePage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
   return (
     <Suspense fallback={<AdminLoading label="Loading fragrance form" />}>
-      <NewFragranceBody />
+      <NewFragranceBody searchParams={searchParams} />
     </Suspense>
   );
 }

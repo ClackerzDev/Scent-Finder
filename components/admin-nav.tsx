@@ -7,6 +7,7 @@ const items = [
   { href: "/admin", label: "Overview", exact: true },
   { href: "/admin/users", label: "Users", exact: false },
   { href: "/admin/fragrances", label: "Fragrances", exact: false },
+  { href: "/admin/submissions", label: "Submissions", exact: false },
   { href: "/admin/fragrances/new", label: "New fragrance", exact: true },
 ] as const;
 

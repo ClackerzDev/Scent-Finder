@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { getFragrance, listCatalog } from "@/lib/dal/catalog";
 import { formatPrice } from "@/lib/config";
 import type { NoteLayer } from "@/lib/catalog/types";
+import { FeedbackPanel } from "@/components/feedback-panel";
 
 type Params = Promise<{ id: string }>;
 
@@ -223,6 +224,8 @@ async function ScentDetail({ params }: { params: Params }) {
           before buying.
         </p>
       </section>
+
+      <FeedbackPanel slug={scent.slug} fragranceName={scent.name} />
 
       <div className="mt-10">
         <Link

@@ -55,6 +55,10 @@ export const familyPreferenceSentimentEnum = pgEnum(
 );
 export const userRoleEnum = pgEnum("user_role", ["user", "admin"]);
 export const catalogSourceEnum = pgEnum("catalog_source", ["seed", "admin"]);
+export const fragranceFeedbackSentimentEnum = pgEnum(
+  "fragrance_feedback_sentiment",
+  ["love", "like", "dislike"]
+);
 
 export const brands = pgTable(
   "brands",
@@ -267,23 +271,40 @@ export const fragranceFamilies = pgTable(
 );
 
 /**
- * Phase 1 skeleton only: there is no submission UI or auth yet. The table exists
- * so the first migration owns the shape, but nothing reads or writes it.
+ * User-submitted fragrance suggestions. Signed-in, verified members create
+ * rows; admins review them. `contact_email` is a Phase 1 column kept for
+ * compatibility and is not written by the Phase 4B submission flow (the
+ * submitter is identified by `user_id`). Deleting an account removes its
+ * suggestions; a reviewer's deletion only clears the reviewer reference.
  */
 export const fragranceSubmissions = pgTable(
   "fragrance_submissions",
   {
     id: serial("id").primaryKey(),
+    userId: text("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
     name: text("name").notNull(),
     brandName: text("brand_name").notNull(),
     contactEmail: text("contact_email"),
     notesText: text("notes_text"),
     status: submissionStatusEnum("status").notNull().default("pending"),
+    reviewedByUserId: text("reviewed_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewNote: text("review_note"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
   },
-  (table) => [index("fragrance_submissions_status_idx").on(table.status)]
+  (table) => [
+    index("fragrance_submissions_status_idx").on(table.status),
+    index("fragrance_submissions_user_id_idx").on(table.userId),
+  ]
 );
 
 /**
@@ -443,6 +464,42 @@ export const userTagPreferences = pgTable("user_tag_preferences", {
   primaryKey({ columns: [table.userId, table.tagId] }),
   index("user_tag_preferences_tag_id_idx").on(table.tagId),
 ]);
+
+/**
+ * Personal fragrance feedback: wishlist / tried / owned flags plus an optional
+ * sentiment. One row per (user, fragrance). At least one signal must be set;
+ * clearing every signal deletes the row. Rows cascade when the account or
+ * fragrance is deleted.
+ */
+export const userFragranceFeedback = pgTable(
+  "user_fragrance_feedback",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    fragranceId: integer("fragrance_id")
+      .notNull()
+      .references(() => fragrances.id, { onDelete: "cascade" }),
+    wishlist: boolean("wishlist").notNull().default(false),
+    tried: boolean("tried").notNull().default(false),
+    owned: boolean("owned").notNull().default(false),
+    sentiment: fragranceFeedbackSentimentEnum("sentiment"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.fragranceId] }),
+    index("user_fragrance_feedback_fragrance_id_idx").on(table.fragranceId),
+    check(
+      "user_fragrance_feedback_has_signal",
+      sql`${table.wishlist} or ${table.tried} or ${table.owned} or ${table.sentiment} is not null`
+    ),
+  ]
+);
 
 /**
  * Immutable trail of admin mutations. Actor email is snapshotted so the log

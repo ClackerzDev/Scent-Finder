@@ -442,8 +442,8 @@ function UserRows({
               <p className="text-[11px] leading-relaxed text-bone/75">
                 Permanently delete{" "}
                 <span className="break-all text-bone">{item.email}</span>?
-                Their saved brief, sessions, and sign-in accounts are removed.
-                This cannot be undone.
+                Their saved brief, feedback, suggestions, sessions, and sign-in
+                accounts are removed. This cannot be undone.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button

@@ -8,7 +8,9 @@ import * as schema from "../db/schema";
 import { recommendationPreferencesSchema } from "../recommendations/input";
 import { seedDatabase } from "../seed/seed-database";
 import { buildAccountExport } from "./account-export";
+import { writeUserFeedback } from "./feedback";
 import { writeSavedPreferences } from "./preferences";
+import { createUserSubmission } from "./submissions";
 
 const pg = new PGlite();
 let db: PgliteDatabase<typeof schema>;
@@ -70,6 +72,41 @@ describe("account export DAL", () => {
     const saved = await writeSavedPreferences(db, "export-user", preferences);
     expect(saved.ok).toBe(true);
 
+    // A second account's rows must never leak into the export.
+    await addAccount("other-user", "other@example.com");
+    const otherSaved = await writeSavedPreferences(
+      db,
+      "other-user",
+      recommendationPreferencesSchema.parse({ loveNotes: ["oud"] })
+    );
+    expect(otherSaved.ok).toBe(true);
+    const otherFeedback = await writeUserFeedback(db, "other-user", "tom-ford-oud-wood", {
+      wishlist: true,
+      tried: false,
+      owned: false,
+      sentiment: "love",
+    });
+    expect(otherFeedback.ok).toBe(true);
+    const otherSubmission = await createUserSubmission(db, "other-user", {
+      name: "Other Suggestion",
+      brandName: "Other House",
+    });
+    expect(otherSubmission.ok).toBe(true);
+
+    const feedback = await writeUserFeedback(db, "export-user", "tom-ford-oud-wood", {
+      wishlist: true,
+      tried: true,
+      owned: false,
+      sentiment: "like",
+    });
+    expect(feedback.ok).toBe(true);
+    const submission = await createUserSubmission(db, "export-user", {
+      name: "Export Suggestion",
+      brandName: "Export House",
+      notesText: "  Warm amber and vanilla.  ",
+    });
+    expect(submission.ok).toBe(true);
+
     const exportedAt = new Date("2026-12-18T08:30:00.000Z");
     const payload = await buildAccountExport(db, "export-user", exportedAt);
     expect(payload).not.toBeNull();
@@ -87,6 +124,44 @@ describe("account export DAL", () => {
       preferences,
       updatedAt: expect.any(String),
     });
+    expect(payload!.feedback).toHaveLength(1);
+    expect(payload!.feedback[0]).toMatchObject({
+      slug: "tom-ford-oud-wood",
+      name: "Oud Wood",
+      brand: "Tom Ford",
+      wishlist: true,
+      tried: true,
+      owned: false,
+      sentiment: "like",
+      updatedAt: expect.any(String),
+    });
+    expect(payload!.submissions).toHaveLength(1);
+    expect(payload!.submissions[0]).toMatchObject({
+      name: "Export Suggestion",
+      brandName: "Export House",
+      notesText: "Warm amber and vanilla.",
+      status: "pending",
+      reviewedAt: null,
+      createdAt: expect.any(String),
+      updatedAt: expect.any(String),
+    });
+    expect(Object.keys(payload!.submissions[0]).sort()).toEqual(
+      [
+        "brandName",
+        "createdAt",
+        "id",
+        "name",
+        "notesText",
+        "reviewedAt",
+        "status",
+        "updatedAt",
+      ].sort()
+    );
+    const serialized = JSON.stringify(payload);
+    expect(serialized).not.toContain("Other Suggestion");
+    expect(serialized).not.toContain("Other House");
+    expect(serialized).not.toContain("other@example.com");
+    expect(serialized).not.toContain("other-user");
     expect(Object.keys(payload!.account).sort()).toEqual(
       [
         "createdAt",
@@ -99,7 +174,6 @@ describe("account export DAL", () => {
       ].sort()
     );
 
-    const serialized = JSON.stringify(payload);
     expect(serialized).not.toContain("sentinel-password-hash");
     expect(serialized).not.toContain("sentinel-session-token");
     expect(serialized).not.toContain("account-export-user");
@@ -114,6 +188,17 @@ describe("account export DAL", () => {
     const payload = await buildAccountExport(db, "export-no-brief");
     expect(payload).not.toBeNull();
     expect(payload!.savedBrief).toBeNull();
+    expect(payload!.feedback).toEqual([]);
+    expect(payload!.submissions).toEqual([]);
     expect(payload!.account.email).toBe("nobrief@example.com");
+  });
+
+  it("keeps another user's feedback and suggestions out of the export", async () => {
+    await addAccount("export-isolated", "isolated@example.com");
+    const payload = await buildAccountExport(db, "export-isolated");
+    expect(payload).not.toBeNull();
+    expect(payload!.feedback).toEqual([]);
+    expect(payload!.submissions).toEqual([]);
+    expect(payload!.savedBrief).toBeNull();
   });
 });

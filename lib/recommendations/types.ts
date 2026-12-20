@@ -134,4 +134,8 @@ export interface RecommendationResponse {
   results: RecommendationMatch[];
   excluded: ExclusionSummary;
   totalCandidates: number;
+  /** Present only when a verified signed-in user's feedback was applied. */
+  feedbackApplied?: boolean;
+  /** Version of the additive feedback adjustment layer, e.g. `feedback-v1`. */
+  feedbackAdjustmentVersion?: string;
 }

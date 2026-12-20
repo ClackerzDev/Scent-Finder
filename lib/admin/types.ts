@@ -18,6 +18,13 @@ export interface AdminIdentity {
   name: string;
 }
 
+export interface AdminSubmissionPrefill {
+  id: number;
+  name: string;
+  brandName: string;
+  notesText: string | null;
+}
+
 export interface AdminCatalogOptions {
   brands: { slug: string; name: string }[];
   notes: { slug: string; name: string }[];

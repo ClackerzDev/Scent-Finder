@@ -53,7 +53,7 @@ The app ranks perfumes against those preferences, explains why each match was ch
 | Validation | Zod 4 (`lib/env.ts`, seed and input schemas) |
 | Database | Drizzle ORM 0.45 + `postgres-js`; Neon project `young-mud-65196222` (`dev` branch linked) |
 | Auth | Better Auth 1.7.30 (email/password, Drizzle adapter, email verification, ban/delete hooks) on the same Neon DB; Resend REST for email |
-| Tests | Vitest 4 — 217 tests across 24 files: currency, seed integrity, source-aware seeding, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer, auth config, Better Auth hooks, origin/rate-limit, preference equality, next-path, saved-brief parsers, PGlite saved-brief DAL, `/api/preferences` route, account export DAL/route, admin schemas/DAL/routes |
+| Tests | Vitest 4 — 273 tests across 31 files: currency, seed integrity, source-aware seeding, PGlite migration/seed, runtime guard, featured cards, preference migration/sanitizing, storage, input validation, scorer (including feedback adjustments), auth config, Better Auth hooks, origin/rate-limit, preference equality, next-path, saved-brief parsers, PGlite saved-brief DAL, `/api/preferences` route, account export DAL/route, admin schemas/DAL/routes, feedback DAL/routes, submissions DAL/routes, admin submissions DAL/routes, `/api/recommendations` personalization route |
 | CI | GitHub Actions: lint, typecheck, test, build on pushes to `main` and every PR |
 | Package manager | npm (`package-lock.json`) |
 
@@ -63,21 +63,27 @@ The app ranks perfumes against those preferences, explains why each match was ch
 |---|---|
 | `/` | Editorial landing: full-viewport hero with faceted visual, note marquee, process, closing CTA |
 | `/finder` | Server page loads the cached catalog; client component filters and sorts it |
-| `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page; signed-in users can explicitly save/load/overwrite their account brief |
-| `/account` | Sign up, email verification, sign in/out, forgot/reset password, saved-brief view/load/delete, JSON data export, permanent account deletion, and admin dashboard link when the session role is admin; static page with a client island behind `<Suspense>` |
+| `/match` | One four-step preference flow; restores versioned `localStorage` answers and renders ranked, explained matches in-page; signed-in users can explicitly save/load/overwrite their account brief; verified users get compact feedback controls on result cards that refetch and re-rank immediately |
+| `/account` | Sign up, email verification, sign in/out, forgot/reset password, saved-brief view/load/delete, "Your feedback" summary, JSON data export, permanent account deletion, suggestion link, and admin dashboard link when the session role is admin; static page with a client island behind `<Suspense>` |
+| `/submit` | Verified-member fragrance suggestion form with confirmation checkbox and the user's own suggestion list with statuses; sign-in/verification prompts when signed out or unverified |
 | `/quiz`, `/quiz/*` | 307 redirect to `/match` (`next.config.ts`), preserving bookmarks and old links |
-| `/api/recommendations` | `POST` only; origin check, rate limit, 8 KB cap, Zod-validated, stateless, `no-store`; returns ranked matches and exclusion counts |
+| `/api/recommendations` | `POST` only; origin check, rate limit, 8 KB cap, Zod-validated, `no-store`; optional verified-session feedback adjustments (`feedback-v1`) with anonymous fallback; returns ranked matches, exclusion counts, and feedback metadata only when applied |
 | `/api/preferences` | `GET`/`PUT`/`DELETE` for the signed-in, verified user's saved brief; session-derived ownership, same-origin writes, rate limit, 8 KB cap, canonical schema, `no-store`; `401` when signed out, `403 email_not_verified` when unverified |
-| `/api/account/export` | `GET` verified-user JSON export with `Content-Disposition: attachment`, `no-store`, `nosniff`, and `{ exportedAt, account, savedBrief }`; session-scoped only |
+| `/api/feedback` | `GET` verified-user list of the session user's fragrance feedback; rate limited, `no-store`, `nosniff` |
+| `/api/feedback/[slug]` | `PUT` upsert or `DELETE` the session user's feedback for one published fragrance; same-origin writes, rate limit, 2 KB cap, strict Zod shape, `404 fragrance_not_found` for unknown/unpublished/malformed slugs |
+| `/api/submissions` | `GET` the session user's own suggestions; `POST` a pending suggestion with confirmation checkbox, same-origin, rate limit, 8 KB cap, strict Zod shape, duplicate-pending and five-pending-per-user `409` guards |
+| `/api/account/export` | `GET` verified-user JSON export with `Content-Disposition: attachment`, `no-store`, `nosniff`, and `{ exportedAt, account, savedBrief, feedback, submissions }`; session-scoped only, no review notes |
 | `/api/auth/[...all]` | Better Auth handler (sign-up, sign-in, verification, password reset, session, sign-out, verified self-serve delete); ban hook blocks new sessions for banned accounts |
 | `/api/admin/users/[id]` | `PATCH` promote/demote/ban/unban, `DELETE` user; same-origin, rate limit, DB role re-check, last-active-admin guard, audit row in transaction |
 | `/api/admin/fragrances` | `POST` create admin-owned fragrance; same-origin, rate limit, 32 KB cap, Zod, audit row, catalog revalidation |
 | `/api/admin/fragrances/[id]` | `PATCH` update fragrance and mark it admin-owned; same-origin, rate limit, 32 KB cap, Zod, audit row, catalog revalidation |
-| `/admin` | `noindex` admin overview: counts, newest accounts, recent audit entries; DB-verified admin gate behind `<Suspense>` |
+| `/api/admin/submissions/[id]` | `PATCH` approve/reject a pending suggestion with optional review note; same-origin, rate limit, 4 KB cap, Zod, DB role re-check, transactional row lock + `submission.approve`/`submission.reject` audit row; `409 already_reviewed` |
+| `/admin` | `noindex` admin overview: counts (including pending submissions), newest accounts, recent audit entries; DB-verified admin gate behind `<Suspense>` |
 | `/admin/users` | `noindex` searchable/paginated account list with promote, demote, ban, unban, and delete actions; never selects saved-brief answers |
 | `/admin/fragrances` | `noindex` read-only catalog list with search, status, and source filters and pagination |
-| `/admin/fragrances/new`, `/admin/fragrances/[id]` | `noindex` create/edit fragrance form with existing or new brand, notes, families, occasions, and performance presets |
-| `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
+| `/admin/fragrances/new`, `/admin/fragrances/[id]` | `noindex` create/edit fragrance form with existing or new brand, notes, families, occasions, and performance presets; `?submission=<id>` prefills name/brand/slug and shows suggestion notes/context as a reference |
+| `/admin/submissions` | `noindex` suggestion queue with status tabs/counts, search, pagination, submitter email/name, notes/context, optional review note, Approve/Reject actions, and "Create fragrance" prefill link |
+| `/scent/[id]` | Detail page resolved by slug (or legacy numeric id) from the DAL; includes the full "Your feedback" panel (sign-in/verification prompts when unavailable); unknown ids render `app/not-found.tsx` (see known issues for HTTP status) |
 | unmatched | Custom `app/not-found.tsx`; true 404 status |
 | errors | `app/error.tsx` boundary |
 | loading | `app/loading.tsx` skeleton shell |
@@ -147,30 +153,55 @@ mutations lock active-admin rows in id order inside one transaction, enforce
 last-active-admin protection, and write `admin_audit_log` in that same
 transaction. Admin catalog writes validate references against existing notes,
 families, and occasion tags, optionally create a new brand in the transaction,
-set `catalog_source = 'admin'`, and audit create/update. `lib/dal/account-export.ts`
-builds the verified-user export from the user row and canonical saved brief.
-`scripts/grant-admin.ts` is the CLI-only bootstrap for the first admin; there is
-no env allowlist or seeded admin password.
+set `catalog_source = 'admin'`, and audit create/update. `lib/admin/submissions-dal.ts`
+lists/searches/paginates suggestions, loads one suggestion for the prefill form,
+and approves/rejects pending rows with a row lock and audit row in one
+transaction; `lib/dal/account-export.ts` builds the verified-user export from
+the user row, canonical saved brief, the user's own feedback, and their own
+suggestions (never admin review notes). `scripts/grant-admin.ts` is the
+CLI-only bootstrap for the first admin; there is no env allowlist or seeded
+admin password.
+
+Phase 4B feedback and suggestions live in `lib/dal/feedback.ts`,
+`lib/dal/submissions.ts`, and the shared guard/JSON helpers in
+`lib/security/account-api.ts` (verified-session `401`/`403 email_not_verified`,
+same-origin writes, 60/min client rate limit, JSON content type, body cap,
+`no-store`, `nosniff`). `user_fragrance_feedback` stores one row per
+`(user_id, fragrance_id)` with `wishlist`, `tried`, `owned`, optional
+`love | like | dislike` sentiment, timestamps, and a check requiring at least
+one signal; rows cascade on user or fragrance delete. `fragrance_submissions`
+gains `user_id` (cascade), `reviewed_by_user_id` (`SET NULL`), `reviewed_at`,
+`review_note`, and `updated_at` (migration `0004_third_radioactive_man.sql`);
+legacy `contact_email` rows still render with a "Deleted account" submitter.
+`lib/recommendations/score.ts` accepts an optional feedback map and applies
+`feedback-v1` adjustments before the cap/floor/sort/slice; the recommendations
+route resolves verified-session feedback and falls back to anonymous on
+signed-out, unverified, invalid, or failed lookups.
 
 ### Known gaps
 
-- Neon `dev` is migrated and seeded (schema `0003`, including Better Auth,
-  saved-brief, admin-role, catalog-source, and audit tables/columns);
-  `production` is linked but intentionally unmigrated and unseeded. Migrate and
-  seed production and set the production auth variables at deploy time before
-  enabling sign-in.
+- Neon `dev` is migrated and seeded (schema `0004`, including Better Auth,
+  saved-brief, admin-role, catalog-source, audit, feedback, and extended
+  submission tables/columns); `production` is linked but intentionally
+  unmigrated and unseeded. Migrate and seed production (through `0004`) and set
+  the production auth variables at deploy time before enabling sign-in.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
 - Auth email is not yet wired to a verified production domain; production
   requires `RESEND_API_KEY` and `AUTH_EMAIL_FROM` and will fail fast without
   them.
 - No Server Actions yet; mutations go through `POST /api/recommendations`,
-  `GET`/`PUT`/`DELETE /api/preferences`, `GET /api/account/export`,
-  `/api/auth/*`, and the admin API routes.
-- Phase 4 feedback/moderation submission queue and feedback-aware ranking are
-  not implemented yet; the admin dashboard currently covers overview, users,
-  and catalog create/edit. The audit log shows the latest ten entries on the
-  overview without a dedicated viewer.
+  `GET`/`PUT`/`DELETE /api/preferences`, `GET`/`PUT`/`DELETE /api/feedback*`,
+  `GET`/`POST /api/submissions`, `GET /api/account/export`, `/api/auth/*`, and
+  the admin API routes.
+- Phase 4B feedback and suggestion moderation are implemented, but the audit
+  log still shows only the latest ten entries on `/admin` without a dedicated
+  viewer, and approved suggestions do not automatically create or publish
+  catalog rows (an admin curates the prefilled form). Production launch
+  blockers remain: production migrate/seed through `0004`, production
+  auth/Resend env and domain verification, production proxy Host verification,
+  distributed rate limiter, CSP/nonce, and privacy/terms pages including a
+  submission contribution license.
 - Rate limiting is in-memory per process (60 requests/minute per client key), so it is a basic abuse guard, not a distributed quota (Phase 5)
 - No CSP yet — baseline response headers are in place; the nonce-based CSP is Phase 5
 - Finder still filters the whole catalog in the browser (25 rows); planned to move
@@ -390,10 +421,16 @@ Rules:
 
 User submissions:
 
-- `fragrance_submissions` can exist from the first migration.
-- No submission UI in v1.
-- Only curated rows are `published` at launch.
+- `fragrance_submissions` exists from the first migration and was extended in
+  `0004` for signed-in, verified member suggestions (`user_id`, reviewer
+  fields, review note, timestamps).
+- Members submit from `/submit`; admins approve or reject from
+  `/admin/submissions` and may prefill the admin fragrance form from a
+  suggestion. Approval alone never publishes or creates a catalog row.
+- Only curated rows are `published` at launch; `db:seed` skips admin-owned rows.
 - Never let a user rewrite canonical perfume notes directly.
+- Legacy rows with only `contact_email` remain readable in admin as "Deleted
+  account" submitters.
 
 Data sourcing:
 
@@ -462,6 +499,23 @@ and families never score: they remove a candidate before ranking. Results below
 20% are hidden, the displayed maximum is 99%, and at most 10 matches are
 returned. Notes are matched by slug, never database id.
 
+Implemented as `feedback-v1` (Phase 4B, optional feedback layer in
+`lib/recommendations/score.ts`):
+
+```text
+Applied only when a verified session has at least one feedback row.
+wishlist (+4)              exempt from tried/owned penalty
+tried or owned (−8)        once, only when not wishlisted
+dislike (−10)              stacks with wishlist or tried/owned
+love / like                recorded, no score change in v1
+```
+
+Adjustments run before the 99% cap, 20% relevance floor, sort, and 10-result
+slice. `algorithmVersion` remains `rules-v2`; responses add
+`feedbackApplied: true` and `feedbackAdjustmentVersion: "feedback-v1"` only when
+feedback was applied. Anonymous responses are unchanged, and unverified or
+failed-session/lookup requests fall back to anonymous results.
+
 Explainability examples:
 
 - "You love vanilla; this has vanilla in the base at 4/5."
@@ -520,7 +574,7 @@ Do not claim a perfume is allergen-free.
 | 1. Catalog DB | Complete on Neon `dev` (2026-12-12); `production` pending | Neon project, schema, migrations, 25 curated scents, DAL, server-sourced catalog |
 | 2. Anonymous recommender | Complete on `main` (2026-12-12); shared Neon `dev` migrated | Quiz UI, scoring + tests, `/api/recommendations`, explanations, localStorage |
 | 3. Accounts + saved prefs | Complete on Neon `dev` (2026-12-16; 3.1 lifecycle/privacy 2026-12-18); `production` pending | Better Auth, account page, explicit saved briefs, local-vs-account merge UX, verified export/delete |
-| 4. Feedback + moderation | 4A admin foundation complete on Neon `dev` (2026-12-18); feedback/submission moderation planned | Wishlist/tried/owned, feedback-aware ranking, submission queue, admin users/catalog |
+| 4. Feedback + moderation | Complete on Neon `dev` (4A 2026-12-18; 4B 2026-12-20); `production` pending | Wishlist/tried/owned and sentiment feedback, feedback-aware ranking (`feedback-v1`), member suggestions, admin submission queue with approve/reject and fragrance prefill, admin users/catalog |
 | 5. Hardening + launch | Planned | CSP/headers, E2E tests, accessibility, monitoring, privacy/terms, backup drill |
 | 6. Optional | Deferred | Embeddings, collaborative filtering, price/availability |
 
@@ -1741,6 +1795,151 @@ migration/seed and auth configuration, when ready to launch.
 
 ---
 
+### 2026-12-20 — Phase 4B: feedback, feedback-aware ranking, and fragrance suggestions
+
+**Goal:** Let verified signed-in members keep personal fragrance feedback and
+suggest missing fragrances, apply that feedback to their own `/match` results
+without changing anonymous matching, and give admins a moderation queue that
+feeds a prefilled catalog form.
+
+**Changed:**
+
+- `lib/db/schema.ts`, `drizzle/0004_third_radioactive_man.sql` (plus snapshot
+  and journal): added `fragrance_feedback_sentiment` enum (`love`/`like`/
+  `dislike`) and `user_fragrance_feedback` (composite PK `(user_id,
+  fragrance_id)`, booleans `wishlist`/`tried`/`owned`, nullable sentiment,
+  timestamps, check requiring at least one signal, `fragrance_id` index,
+  cascades on user/fragrance delete). Extended `fragrance_submissions` with
+  nullable `user_id` (cascade), `reviewed_by_user_id` (`SET NULL`),
+  `reviewed_at`, `review_note`, `updated_at`, and a `user_id` index; retained
+  legacy `contact_email`. Applied to Neon `dev`.
+- `lib/feedback/types.ts`, `lib/feedback/client.ts`, `lib/submissions/types.ts`,
+  `lib/submissions/client.ts`: shared Zod contracts/limits and browser fetch
+  helpers for feedback and suggestions.
+- `lib/security/account-api.ts`: shared verified-session guard (`401
+  unauthorized`, `403 email_not_verified`, `503 auth_unavailable`), same-origin
+  write check (`403 forbidden_origin`), 60/min client rate limit, JSON content
+  type (`415`), body cap (`413`), JSON parse (`400 invalid_json`), and
+  `no-store`/`nosniff` JSON responses.
+- `lib/dal/feedback.ts`, `app/api/feedback/route.ts`,
+  `app/api/feedback/[slug]/route.ts`: session-scoped feedback read/upsert/delete
+  for published fragrances only; malformed/unknown/unpublished slugs return
+  `404 fragrance_not_found`; strict 2 KB body cap and Zod input; clearing every
+  signal deletes the row.
+- `lib/recommendations/score.ts`, `lib/recommendations/types.ts`,
+  `app/api/recommendations/route.ts`: optional `feedback-v1` ranking layer
+  (wishlist `+4` exempt from tried/owned penalty, tried/owned `−8` once when not
+  wishlisted, dislike `−10`, love/like recorded only) applied before cap, 20%
+  floor, sort, and 10-result slice. Base `algorithmVersion` stays `rules-v2`;
+  responses add `feedbackApplied`/`feedbackAdjustmentVersion` only when feedback
+  was applied. The route resolves verified-session feedback and falls back to
+  unchanged anonymous results for signed-out, unverified, or failed lookups.
+- `components/feedback-controls.tsx`, `components/feedback-panel.tsx`,
+  `app/scent/[id]/page.tsx`, `app/match/match-client.tsx`,
+  `app/account/account-client.tsx`: full detail-page controls, compact `/match`
+  result-card controls that refetch/re-rank immediately with "feedback applied"
+  and error notices, and an account "Your feedback" summary; signed-out and
+  unverified users see sign-in or verification prompts.
+- `lib/dal/submissions.ts`, `app/api/submissions/route.ts`, `app/submit/page.tsx`,
+  `app/submit/submit-client.tsx`, entry links in `app/finder/finder-client.tsx`
+  and `app/account/account-client.tsx`: verified-member suggestion intake
+  (name, brand, optional notes/context up to 1,000 chars, confirmation
+  checkbox), own-suggestions list with statuses, case-insensitive duplicate
+  pending protection, and a five-pending-per-account cap (`409
+  duplicate_pending`/`pending_limit`).
+- `lib/admin/submissions-dal.ts`, `lib/admin/schema.ts`, `lib/admin/types.ts`,
+  `app/api/admin/submissions/[id]/route.ts`, `app/admin/submissions/page.tsx`,
+  `components/admin/submissions-table.tsx`, `components/admin-nav.tsx`,
+  `app/admin/page.tsx`: admin suggestion queue with pending/approved/rejected/
+  all tabs and counts, search, pagination, submitter email/name (legacy rows
+  show "Deleted account"), approve/reject with optional 500-character review
+  note, transactional row lock and `submission.approve`/`submission.reject`
+  audit rows, `409 already_reviewed`, overview pending count, and nav link.
+- `app/admin/fragrances/new/page.tsx`, `components/admin/fragrance-form.tsx`:
+  `?submission=<id>` prefill for name/brand/slug with suggestion notes/context
+  shown as reference; description is not auto-filled.
+- `lib/dal/account-export.ts`: export now includes `feedback` and the user's own
+  `submissions` (no admin review notes); deletion copy updated for feedback and
+  suggestions.
+- Tests: new `lib/dal/feedback.test.ts`, `lib/dal/submissions.test.ts`,
+  `lib/admin/submissions-dal.test.ts`, `app/api/feedback/routes.test.ts`,
+  `app/api/submissions/routes.test.ts`, `app/api/admin/submissions-routes.test.ts`,
+  `app/api/recommendations/route.test.ts`; updated
+  `lib/recommendations/score.test.ts`, `lib/dal/account-export.test.ts`, and
+  `app/api/account/export/route.test.ts`.
+- `README.md`, `DEVLOG.md`: documented feedback/suggestion APIs, ranking
+  adjustments, admin moderation, prefill flow, and launch blockers.
+
+**Decisions:**
+
+- Feedback and suggestions require a verified signed-in account; ownership is
+  derived only from the session, and anonymous matching stays stateless and
+  unchanged.
+- `feedback-v1` is an optional layer over `rules-v2`: love/like are stored and
+  exported but do not change scores in v1; wishlist exempts tried/owned;
+  dislike stacks; adjustments occur before the 99% cap and 20% floor. Response
+  metadata appears only when a non-empty feedback map was applied; invalid,
+  unverified, or failed lookups silently fall back to anonymous results.
+- Suggestions are never published automatically. Admin approval only changes
+  moderation status and audits it; catalog creation remains a separate curated
+  action via the prefilled admin form, preserving Postgres-first admin-owned
+  catalog rows and seed safety.
+- Deleting a submitter cascades their suggestions; deleting a reviewer sets
+  `reviewed_by_user_id` null while the audit row's actor email snapshot stays
+  readable. Deleting a user or fragrance cascades feedback.
+- Feedback write bodies cap at 2 KB and submission bodies at 8 KB; both routes
+  share the existing 60/min in-memory client rate limiter.
+
+**Verification:**
+
+- `npm run lint` — pass (0 errors, 0 warnings after removing an unused test
+  import).
+- `npm run typecheck` — pass.
+- `npm run test` — 273 tests across 31 files pass, including feedback ranking,
+  feedback/submissions DAL and routes, admin submissions DAL/routes,
+  recommendations personalization/fallback, and updated account export tests.
+- `npm run db:migrate` — applied `0004` to Neon `dev`; verified tables/columns
+  and 5 migrations, 0 users, 25 fragrances.
+- `npm run build` — pass; `/submit`, `/admin/submissions`, `/api/feedback*`,
+  `/api/submissions`, `/api/admin/submissions/[id]` build as expected.
+- Manual dev-server pass in the in-app browser against Neon `dev`: verified
+  account saved wishlist/love on Oud Wood from `/scent/tom-ford-oud-wood`,
+  appeared in `/account` "Your feedback"; `/submit` created a pending
+  suggestion, rejected a case-insensitive duplicate with the friendly 409
+  message, and listed it; `/match` compact dislike on Shalimar refetched,
+  showed "FEEDBACK APPLIED", and moved it out of the top results; admin
+  submissions listed the pending suggestion, "Create fragrance" opened
+  `/admin/fragrances/new?submission=1` prefilled with name/brand/slug and
+  notes/context reference; approve with note updated counts/status and wrote a
+  `submission.approve` audit row; reject on a second suggestion updated counts
+  and wrote `submission.reject`; `/admin` overview showed the pending count and
+  recent audit entries.
+- Mobile 390 px headless Chrome pass: `/scent/tom-ford-oud-wood` feedback panel
+  visible with sign-in prompt and no horizontal overflow; `/submit` sign-in gate
+  renders with no overflow; `/match` results render 10 cards with no overflow
+  and signed-out users see the sign-in prompt instead of feedback controls.
+- Smoke-test account, feedback, suggestions, and audit rows were removed from
+  Neon `dev`; final counts restored to 0 users/sessions/accounts/feedback/
+  submissions/audit, 25 seed fragrances, 21 brands, 5 migrations.
+
+**Known issues / follow-ups:**
+
+- Production migrate/seed through `0004`, production auth/Resend env and domain
+  verification, production proxy Host verification, distributed rate limiter,
+  CSP/nonce, privacy/terms pages (including a submission contribution license),
+  and a real Resend delivery smoke test remain launch blockers.
+- The admin audit log still has no dedicated viewer beyond the overview's latest
+  ten entries.
+- Approval does not create or publish a catalog fragrance; admins must curate
+  and save the prefilled form.
+- Better Auth and app rate limiters remain in-memory per process.
+
+**Next:** Phase 5 hardening and production launch prep: production migrate/seed
+through `0004`, auth/Resend/domain setup, Host verification, shared rate
+limiter, CSP, privacy/terms pages, and end-to-end smoke tests.
+
+---
+
 ## 11. Immediate next tasks
 
 Phase 1 is complete on the Neon `dev` branch. Remaining follow-through:
@@ -1786,7 +1985,7 @@ Phase 3 (accounts and saved preferences) is complete on Neon `dev`:
 
 Phase 3 deploy follow-through:
 
-1. Migrate and seed the Neon `production` branch (schema `0003`), then set
+1. Migrate and seed the Neon `production` branch (schema `0004`), then set
    `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the production origin),
    `RESEND_API_KEY`, and `AUTH_EMAIL_FROM` in the host's environment.
 2. Verify the Resend sending domain and smoke-test verification and
@@ -1812,6 +2011,22 @@ Phase 3.1 + 4A (account lifecycle and admin foundation) is complete on Neon
    is unchanged.
 4. At deploy time, migrate `0003`, bootstrap the first admin via `grant-admin`,
    and smoke-test admin/export/delete flows on the production URL.
+
+Phase 4B (feedback and fragrance suggestions) is complete on Neon `dev`:
+
+1. Migration `0004` adds `user_fragrance_feedback` and extends
+   `fragrance_submissions`; Neon `dev` is migrated through `0004` and cleaned
+   back to the 25 seed fragrances.
+2. Verified members can set wishlist/tried/owned/love/like/dislike from
+   `/scent/[slug]`, compact `/match` cards, and see a summary on `/account`;
+   `/match` refetches recommendations immediately and shows `feedback-v1`
+   applied only when signed in with feedback.
+3. Verified members can suggest fragrances at `/submit`; admins review them at
+   `/admin/submissions` with approve/reject plus optional review note, audit
+   rows, and a prefilled `Create fragrance` link.
+4. Before launch: migrate/seed production through `0004`, add a submission
+   contribution license to Terms/privacy pages, and smoke-test Resend plus the
+   production proxy Host check.
 
 ---
 

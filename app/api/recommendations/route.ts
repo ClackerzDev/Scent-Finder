@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
+import { getSessionUser } from "@/lib/auth";
+import { getFeedbackRankingMap } from "@/lib/dal/feedback";
 import {
   getRecommendationOptions,
   listRecommendationCandidates,
 } from "@/lib/dal/recommendations";
+import type { FeedbackRankingInput } from "@/lib/feedback/types";
 import { recommendationRequestSchema } from "@/lib/recommendations/input";
 import { recommend } from "@/lib/recommendations/score";
 import { readLimitedBody } from "@/lib/security/body";
@@ -12,9 +15,12 @@ import { rateLimit } from "@/lib/security/rate-limit";
 /**
  * POST /api/recommendations
  *
- * Anonymous, stateless matching for the unified `/match` flow. Reads no cookies
- * and writes nothing, so it is safe to serve to signed-out visitors. The curated
- * catalog is cached; scoring runs per request.
+ * Matching for the unified `/match` flow. The route writes nothing. Anonymous
+ * visitors get the unchanged `rules-v2` response. If the request carries a
+ * valid verified session, the user's own saved feedback is layered on top of
+ * the base score; an unverified/expired session or a feedback read failure
+ * quietly falls back to anonymous matching. The curated catalog is cached;
+ * scoring runs per request.
  */
 
 const MAX_BODY_BYTES = 8 * 1024;
@@ -108,6 +114,22 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   const preferences = parsed.data;
 
+  // Optional personalization: only a verified session's own feedback is used.
+  // Failures here must never break anonymous matching.
+  let feedbackByFragranceId: ReadonlyMap<number, FeedbackRankingInput> | undefined;
+  try {
+    const user = await getSessionUser(request.headers);
+    if (user?.emailVerified) {
+      const feedback = await getFeedbackRankingMap(user.id);
+      if (feedback.size > 0) feedbackByFragranceId = feedback;
+    }
+  } catch (error) {
+    console.error(
+      "[recommendations] optional feedback lookup failed:",
+      error instanceof Error ? error.message : "unknown error"
+    );
+  }
+
   const [options, candidates] = await Promise.all([
     getRecommendationOptions(),
     listRecommendationCandidates(),
@@ -151,5 +173,5 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  return json(recommend(candidates, preferences));
+  return json(recommend(candidates, preferences, feedbackByFragranceId));
 }

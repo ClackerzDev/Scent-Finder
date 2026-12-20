@@ -52,6 +52,7 @@ async function OverviewBody() {
     { label: "Fragrances", value: overview.counts.fragrances },
     { label: "Published", value: overview.counts.publishedFragrances },
     { label: "Admin-owned", value: overview.counts.adminFragrances },
+    { label: "Pending suggestions", value: overview.counts.pendingSubmissions },
   ];
 
   return (
@@ -74,6 +75,9 @@ async function OverviewBody() {
         <div className="flex flex-wrap gap-3">
           <Link href="/admin/users" className={adminSecondaryButtonClass}>
             Manage users
+          </Link>
+          <Link href="/admin/submissions" className={adminSecondaryButtonClass}>
+            Review submissions
           </Link>
           <Link
             href="/admin/fragrances/new"
@@ -100,7 +104,12 @@ async function OverviewBody() {
         <p className="mt-3 text-[11px] leading-relaxed text-bone/45">
           Drafts: {overview.counts.draftFragrances} · Archived:{" "}
           {overview.counts.archivedFragrances} · Pending submissions:{" "}
-          {overview.counts.pendingSubmissions}
+          <Link
+            href="/admin/submissions"
+            className="text-champagne underline underline-offset-4 hover:text-bone"
+          >
+            {overview.counts.pendingSubmissions}
+          </Link>
         </p>
       </section>
 

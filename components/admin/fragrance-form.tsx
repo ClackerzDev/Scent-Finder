@@ -15,6 +15,7 @@ import type { AdminFragranceInput } from "@/lib/admin/schema";
 import type {
   AdminCatalogOptions,
   AdminFragranceRecord,
+  AdminSubmissionPrefill,
 } from "@/lib/admin/types";
 import {
   adminHintClass,
@@ -98,9 +99,20 @@ function withCurrentOption(
   return options;
 }
 
+function slugifySubmissionPart(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function initialState(
   record: AdminFragranceRecord | null,
-  today: string
+  today: string,
+  prefill?: AdminSubmissionPrefill | null,
+  options?: AdminCatalogOptions
 ): FormState {
   if (record) {
     return {
@@ -134,7 +146,7 @@ function initialState(
     };
   }
 
-  return {
+  const base: FormState = {
     slug: "",
     name: "",
     brandMode: "existing",
@@ -155,6 +167,28 @@ function initialState(
     families: [],
     notes: [],
   };
+
+  if (!prefill) return base;
+
+  const trimmedName = prefill.name.trim().slice(0, 120);
+  const trimmedBrand = prefill.brandName.trim().slice(0, 80);
+  const existingBrand = options?.brands.find(
+    (brand) => brand.name.trim().toLowerCase() === trimmedBrand.toLowerCase()
+  );
+  const slugParts = [
+    slugifySubmissionPart(trimmedBrand),
+    slugifySubmissionPart(trimmedName),
+  ].filter(Boolean);
+  const suggestedSlug = slugParts.join("-").slice(0, 120).replace(/-+$/g, "");
+
+  return {
+    ...base,
+    slug: suggestedSlug,
+    name: trimmedName,
+    brandMode: existingBrand ? "existing" : "new",
+    brandSlug: existingBrand?.slug ?? "",
+    newBrandName: existingBrand ? "" : trimmedBrand,
+  };
 }
 
 function FieldIssue({ message }: { message?: string }) {
@@ -167,15 +201,17 @@ export function AdminFragranceForm({
   options,
   record,
   today,
+  prefill = null,
 }: {
   mode: "create" | "edit";
   options: AdminCatalogOptions;
   record: AdminFragranceRecord | null;
   today: string;
+  prefill?: AdminSubmissionPrefill | null;
 }) {
   const router = useRouter();
   const [form, setForm] = useState<FormState>(() =>
-    initialState(record, today)
+    initialState(record, today, prefill, options)
   );
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -410,7 +446,9 @@ export function AdminFragranceForm({
   const nextPath =
     mode === "edit" && record
       ? `/admin/fragrances/${record.id}`
-      : "/admin/fragrances/new";
+      : prefill
+        ? `/admin/fragrances/new?submission=${prefill.id}`
+        : "/admin/fragrances/new";
   const signInHref = `/account?next=${encodeURIComponent(nextPath)}`;
   const existingBrandError =
     form.brandMode === "existing"

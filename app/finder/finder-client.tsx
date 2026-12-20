@@ -453,6 +453,12 @@ export function FinderClient({
                   notes
                 </span>
               </div>
+              <Link
+                href="/submit"
+                className="mt-5 inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-bone/50 underline decoration-bone/25 underline-offset-4 transition hover:text-bone focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-champagne"
+              >
+                Know one we&apos;re missing? Suggest a fragrance
+              </Link>
             </div>
           </div>
         </div>
