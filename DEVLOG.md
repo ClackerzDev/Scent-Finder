@@ -185,6 +185,11 @@ signed-out, unverified, invalid, or failed lookups.
   submission tables/columns); `production` is linked but intentionally
   unmigrated and unseeded. Migrate and seed production (through `0004`) and set
   the production auth variables at deploy time before enabling sign-in.
+- Neon `dev` currently retains **two intentional manual-test accounts** (one
+  verified owner admin and one verified normal user) created on 2026-12-21 for
+  interactive `/admin` testing. They are not production data; remove them from
+  Neon `dev` or `/admin/users` when testing is finished. Emails and passwords
+  are never recorded in this repo.
 - Embedded PGlite is still the dev/test/build fallback when `DATABASE_URL` is
   absent. Production throws instead of falling back.
 - Auth email is not yet wired to a verified production domain; production
@@ -1937,6 +1942,51 @@ feeds a prefilled catalog form.
 **Next:** Phase 5 hardening and production launch prep: production migrate/seed
 through `0004`, auth/Resend/domain setup, Host verification, shared rate
 limiter, CSP, privacy/terms pages, and end-to-end smoke tests.
+
+---
+
+### 2026-12-21 — Manual admin-dashboard test accounts on Neon `dev`
+
+**Goal:** Let the project owner personally test the admin dashboard before
+launch hardening continues.
+
+**Changed:**
+
+- No source-code changes in this entry. The dev server was run against Neon
+  `dev` so the owner could create their own accounts through `/account`.
+- Two accounts were created by the owner and email-verified through the local
+  dev verification flow:
+  - one owner account promoted to `role = 'admin'` with
+    `npm run grant-admin -- <email>`, kept for testing `/admin`;
+  - one normal test account kept at `role = 'user'` to confirm admin routes
+    remain blocked for non-admins.
+- Account emails and passwords are intentionally omitted from the repo.
+- Both accounts are intentionally left in Neon `dev` for continued interactive
+  testing; remove them from Neon `dev` or `/admin/users` when testing ends.
+
+**Decisions:**
+
+- Keep manual test accounts on the `dev` branch only; production remains
+  unmigrated and unseeded.
+- Do not commit credentials or personal emails to documentation.
+
+**Verification:**
+
+- Owner admin account: `email_verified = true`, `role = 'admin'`,
+  `banned = false`; appears able to reach `/admin`.
+- Normal test account: `email_verified = true`, `role = 'user'`,
+  `banned = false`; stays non-admin.
+- `git status` clean before this documentation update; Phase 4B commit
+  `1d332d9` already pushed to `origin/main`.
+
+**Known issues / follow-ups:**
+
+- Remove the two manual-test accounts from Neon `dev` once owner testing is
+  done, before migrating/seeding `production`.
+- Production launch blockers from Phase 4B/Phase 5 remain unchanged.
+
+**Next:** Owner continues manual dashboard testing; then clean up dev test
+accounts and proceed with Phase 5 production hardening.
 
 ---
 
